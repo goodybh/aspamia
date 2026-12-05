@@ -1,0 +1,113 @@
+# הגדרות עורך התוכן Pages CMS (https://app.pagescms.org)
+# כל "content" כאן הוא טופס עריכה. התוכן עצמו נשמר בתיקייה content/.
+
+media:
+  input: images
+  output: /images
+  categories: [image]
+  rename: safe
+
+content:
+  - name: home
+    label: עמוד ראשי
+    type: file
+    path: content/home.json
+    operations: { create: false, delete: false }
+    fields:
+      - { name: quote, label: ציטוט, type: string }
+      - { name: quote_source, label: מקור הציטוט, type: string }
+      - { name: tagline, label: שורת משנה, type: string }
+      - name: intro
+        label: טקסט פתיחה
+        type: rich-text
+        options: { format: html }
+      - name: gallery
+        label: תמונות בתחתית העמוד (מומלץ 3)
+        type: image
+        options: { multiple: { max: 6 } }
+
+  - name: events
+    label: האירועים שלנו
+    type: file
+    path: content/events.json
+    operations: { create: false, delete: false }
+    fields:
+      - { name: title, label: כותרת עמוד האירועים, type: string }
+      - { name: intro, label: טקסט מתחת לכותרת, type: text }
+      - name: events
+        label: אירועים (הסדר כאן הוא הסדר בתפריט)
+        type: object
+        list:
+          collapsible: { collapsed: true, summary: "{fields.title}" }
+        fields:
+          - { name: title, label: שם האירוע, type: string, required: true }
+          - name: slug
+            label: "מזהה לכתובת (אנגלית קטנה ומקפים בלבד, למשל red-moon)"
+            type: string
+            required: true
+            pattern: { regex: "^[a-z0-9-]+$", message: "רק אותיות אנגליות קטנות, ספרות ומקפים" }
+          - { name: show, label: להציג באתר ובתפריט, type: boolean, default: true }
+          - { name: subtitle, label: משפט תיאור קצר, type: text }
+          - { name: background, label: תמונת רקע לעמוד (לא חובה), type: image }
+          - name: images
+            label: תמונות בעמוד האירוע
+            type: image
+            options: { multiple: { max: 6 } }
+          - name: body
+            label: תוכן העמוד
+            type: rich-text
+            options: { format: html }
+
+  - name: past-events
+    label: אירועי עבר
+    type: file
+    path: content/past-events.json
+    operations: { create: false, delete: false }
+    fields:
+      - { name: title, label: כותרת העמוד, type: string }
+      - { name: intro, label: טקסט מתחת לכותרת, type: string }
+      - name: events
+        label: אירועים
+        type: object
+        list:
+          collapsible: { collapsed: true, summary: "{fields.title}" }
+        fields:
+          - { name: title, label: שם, type: string, required: true }
+          - name: images
+            label: תמונות (1-2)
+            type: image
+            options: { multiple: { max: 2 } }
+          - name: description
+            label: תיאור
+            type: rich-text
+            options: { format: html }
+
+  - name: what-is-larp
+    label: מה זה משחק תפקידים חי
+    type: file
+    path: content/what-is-larp.json
+    operations: { create: false, delete: false }
+    fields:
+      - { name: title, label: כותרת, type: string }
+      - { name: image, label: תמונה בראש העמוד (לא חובה), type: image }
+      - name: body
+        label: תוכן
+        type: rich-text
+        options: { format: html }
+      - { name: show_kofi, label: להציג קישור Ko-fi בתחתית העמוד, type: boolean }
+
+  - name: site
+    label: הגדרות כלליות (מייל, פייסבוק, רשימת תפוצה)
+    type: file
+    path: content/site.json
+    operations: { create: false, delete: false }
+    fields:
+      - { name: name, label: שם האתר, type: string }
+      - { name: short_name, label: שם קצר (לכותרת הלשונית בדפדפן), type: string }
+      - { name: logo, label: לוגו, type: image }
+      - { name: email, label: כתובת מייל, type: string }
+      - { name: facebook_url, label: קישור לעמוד הפייסבוק, type: string }
+      - { name: kofi_url, label: קישור Ko-fi, type: string }
+      - { name: kofi_text, label: טקסט הקישור ל-Ko-fi, type: string }
+      - { name: newsletter_text, label: טקסט כפתור רשימת התפוצה, type: string }
+      - { name: newsletter_url, label: "קישור לטופס ההרשמה (למשל Google Forms). ריק = הכפתור לא מוצג", type: string }
