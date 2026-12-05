@@ -1,0 +1,1119 @@
+/* editor.js – מצב עריכה ישירה באתר אספמיה.
+   נטען רק אצל מי שנכנס לעריכה (‎?edit בכתובת, או מפתח עריכה ששמור בדפדפן).
+   השינויים נשמרים בדפדפן עד ללחיצה על "פרסום", ואז נשלחים ל-GitHub ב-commit אחד. */
+
+let A; // window.ASPAMIA from site.js
+
+const BRANCH = "main";
+const LS = { token: "aspamia.gh", drafts: "aspamia.drafts", api: "aspamia.api", repo: "aspamia.repo" };
+const API = localStorage.getItem(LS.api) || "https://api.github.com";
+const REPO = detectRepo();
+const BRAND = ["#8d0f5b", "#c41239"];
+const LABEL = {
+  home: "עמוד ראשי", events: "האירועים שלנו", "past-events": "אירועי עבר",
+  "what-is-larp": "מה זה לארפ", site: "הגדרות כלליות", theme: "עיצוב",
+};
+const BG_LABEL = {
+  header: "רקע התפריט העליון", hero: "רקע אזור הלוגו", home_band: "רקע הפס עם הציטוט",
+  larp_band: "רקע הכותרת", events_band: "רקע הכותרת", past_page: "רקע העמוד", footer: "רקע החלק התחתון",
+  event: "רקע עמוד האירוע",
+};
+const PLAIN = (() => {
+  const d = document.createElement("div");
+  d.contentEditable = "plaintext-only";
+  return d.contentEditable === "plaintext-only" ? "plaintext-only" : "true";
+})();
+
+function detectRepo() {
+  const o = localStorage.getItem("aspamia.repo");
+  if (o) return o;
+  const m = location.hostname.match(/^([^.]+)\.github\.io$/i);
+  if (m) {
+    const seg = location.pathname.split("/").filter(Boolean)[0];
+    return seg && !seg.includes(".") ? `${m[1]}/${seg}` : `${m[1]}/${m[1]}.github.io`;
+  }
+  return "goodybh/aspamia";
+}
+
+/* ---------- small helpers ---------- */
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const h = html => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; };
+const clamp = (n, lo, hi) => Math.min(Math.max(n, lo), hi);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const arr = v => (Array.isArray(v) ? v : []);
+const getPath = (o, k) => k.split(".").reduce((x, p) => (x == null ? x : x[p]), o);
+function setPath(o, k, v) {
+  const ps = k.split("."), last = ps.pop();
+  const t = ps.reduce((x, p) => x[p], o);
+  t[last] = v;
+}
+function deletePath(o, k) {
+  const ps = k.split("."), last = ps.pop();
+  const t = ps.reduce((x, p) => (x == null ? x : x[p]), o);
+  if (t) delete t[last];
+}
+function ensureArr(o, k) {
+  let v = getPath(o, k);
+  if (!Array.isArray(v)) { v = v ? [v] : []; setPath(o, k, v); }
+  return v;
+}
+const toHex = rgb => {
+  const m = String(rgb).match(/\d+/g);
+  return m && m.length >= 3 ? "#" + m.slice(0, 3).map(n => (+n).toString(16).padStart(2, "0")).join("") : "#000000";
+};
+const norm = t => { try { return JSON.stringify(JSON.parse(t)); } catch { return null; } };
+function fixUrl(v) {
+  v = (v || "").trim();
+  if (!v) return "";
+  if (/^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(v)) return "mailto:" + v;
+  if (/^(https?:|mailto:|tel:|#|\/)/i.test(v) || /^[\w-]+\.html([?#].*)?$/i.test(v)) return v;
+  return "https://" + v;
+}
+
+/* ---------- GitHub ---------- */
+
+const token = () => localStorage.getItem(LS.token);
+async function gh(path, opts = {}) {
+  const headers = { Authorization: `Bearer ${token()}`, Accept: "application/vnd.github+json", ...(opts.headers || {}) };
+  if (opts.body) headers["Content-Type"] = "application/json";
+  let res;
+  try {
+    res = await fetch(`${API}/repos/${REPO}${path}`, { method: opts.method || "GET", body: opts.body, headers, cache: "no-store" });
+  } catch (err) { const e = new Error("network"); e.status = 0; throw e; }
+  if (!res.ok) {
+    const e = new Error(`GitHub ${res.status}`);
+    e.status = res.status;
+    try { e.detail = (await res.json()).message; } catch {}
+    throw e;
+  }
+  return res;
+}
+const ghJSON = async (p, o) => (await gh(p, o)).json();
+const ghSend = (p, body, method = "POST") => ghJSON(p, { method, body: JSON.stringify(body) });
+const rawFile = async path =>
+  (await gh(`/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${BRANCH}`,
+    { headers: { Accept: "application/vnd.github.raw+json" } })).text();
+
+function ghError(e) {
+  if (e.status === 401) return "מפתח העריכה לא תקין או שפג תוקפו. צריך להתחבר מחדש עם מפתח חדש.";
+  if (e.status === 403 || e.status === 404)
+    return `למפתח אין הרשאה לערוך את האתר (${REPO}). ודאו שבמפתח נבחר ה-repository הזה ושההרשאה Contents מוגדרת ל-Read and write.`;
+  if (e.status === 409 || e.status === 422) return "האתר עודכן ממקום אחר בדיוק באותו רגע. נסו לפרסם שוב.";
+  if (!e.status) return "אין חיבור לאינטרנט או ש-GitHub לא זמין כרגע. השינויים שמורים בדפדפן – נסו שוב בעוד רגע.";
+  return `שגיאה מ-GitHub (${e.status})${e.detail ? ": " + e.detail : ""}`;
+}
+
+/* ---------- drafts (unpublished changes, kept in this browser) ---------- */
+
+let drafts = loadDrafts();
+const raw = {}; // file text as last read from GitHub
+let pubState = null; // {msg, kind} shown in the bar after publishing
+
+function loadDrafts() {
+  try {
+    const d = JSON.parse(localStorage.getItem(LS.drafts));
+    if (d && d.repo === REPO && d.files) return d;
+  } catch {}
+  return { repo: REPO, files: {} };
+}
+function saveDrafts() { localStorage.setItem(LS.drafts, JSON.stringify(drafts)); updateBar(); }
+function touch(f) {
+  const d = drafts.files[f] || (drafts.files[f] = { base: raw[f] ?? null });
+  d.data = A.files[f];
+  pubState = null;
+  saveDrafts();
+}
+const changedFiles = () =>
+  Object.keys(drafts.files).filter(f => norm(drafts.files[f].base ?? "null") !== JSON.stringify(drafts.files[f].data));
+
+const DEFAULTS = { theme: { font_heading: "Assistant", font_body: "Assistant", text_scale: 1, sections: {} } };
+async function fetchJSON(name) {
+  let text = null;
+  try { text = await rawFile(`content/${name}.json`); }
+  catch (e) {
+    if (e.status !== 404) {
+      const r = await fetch(`content/${name}.json`, { cache: "no-cache" });
+      text = r.ok ? await r.text() : null;
+    }
+  }
+  raw[name] = text;
+  if (drafts.files[name]) return drafts.files[name].data;
+  return text ? JSON.parse(text) : structuredClone(DEFAULTS[name] || {});
+}
+
+/* ---------- images waiting to be published (IndexedDB) ---------- */
+
+const pending = new Map(); // "/images/x.jpg" -> {path, blob, url, published, created}
+let db = null;
+const idbOpen = () => new Promise((res, rej) => {
+  const r = indexedDB.open("aspamia-editor", 1);
+  r.onupgradeneeded = () => r.result.createObjectStore("images", { keyPath: "path" });
+  r.onsuccess = () => res(r.result);
+  r.onerror = () => rej(r.error);
+});
+const idb = (mode, fn) => new Promise((res, rej) => {
+  if (!db) return res(null);
+  const t = db.transaction("images", mode);
+  const req = fn(t.objectStore("images"));
+  t.oncomplete = () => res(req && req.result);
+  t.onerror = () => rej(t.error);
+});
+async function loadPending() {
+  try { db = await idbOpen(); } catch { return; }
+  for (const im of (await idb("readonly", s => s.getAll())) || []) {
+    if (im.published && Date.now() - im.created > 2 * 864e5) { await idb("readwrite", s => s.delete(im.path)); continue; }
+    pending.set(im.path, { ...im, url: URL.createObjectURL(im.blob) });
+  }
+}
+async function addPending(path, blob) {
+  const im = { path, blob, created: Date.now(), published: false };
+  pending.set(path, { ...im, url: URL.createObjectURL(blob) });
+  try { await idb("readwrite", s => s.put(im)); } catch {}
+}
+
+function chooseFile() {
+  return new Promise(res => {
+    const i = document.createElement("input");
+    i.type = "file";
+    i.accept = "image/*";
+    i.onchange = () => res(i.files[0] || null);
+    i.addEventListener("cancel", () => res(null));
+    i.click();
+  });
+}
+async function pickImage({ maxW = 1600, keepPng = false } = {}) {
+  const file = await chooseFile();
+  if (!file) return null;
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+    const scale = Math.min(1, maxW / bmp.width);
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * scale);
+    c.height = Math.round(bmp.height * scale);
+    const ctx = c.getContext("2d");
+    const png = keepPng && file.type === "image/png";
+    if (!png) { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height); }
+    ctx.drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, png ? "image/png" : "image/jpeg", 0.82));
+    const base = file.name.replace(/\.[^.]+$/, "").normalize("NFKD").replace(/[^\w-]+/g, "-")
+      .replace(/^-+|-+$/g, "").toLowerCase().slice(0, 40) || "image";
+    const path = `/images/${base}-${Date.now().toString(36)}.${png ? "png" : "jpg"}`;
+    await addPending(path, blob);
+    return path;
+  } catch (err) {
+    console.error(err);
+    toast("לא הצלחנו לקרוא את הקובץ. נסו תמונה בפורמט JPG או PNG.", "error");
+    return null;
+  }
+}
+const imgOpts = k => (k === "logo" ? { maxW: 800, keepPng: true } : { maxW: 1600 });
+
+/* ---------- start ---------- */
+
+export async function start(a) {
+  A = a;
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = new URL("../css/editor.css", import.meta.url).href;
+  document.head.append(link);
+
+  const u = new URL(location.href);
+  const asked = u.searchParams.has("edit") || u.hash === "#edit";
+  if (asked) {
+    u.searchParams.delete("edit");
+    if (u.hash === "#edit") u.hash = "";
+    history.replaceState(null, "", u);
+    sessionStorage.removeItem("aspamia.mode");
+  }
+  if (!token()) { if (asked) setTimeout(() => showLogin(), 200); return; }
+  if (sessionStorage.getItem("aspamia.mode") === "view") return addResumeButton();
+  try { await gh(""); } catch (e) {
+    if ([401, 403, 404].includes(e.status)) {
+      localStorage.removeItem(LS.token);
+      setTimeout(() => showLogin(ghError(e)), 200);
+      return;
+    }
+    setTimeout(() => toast("אין חיבור ל-GitHub כרגע. אפשר לערוך, והפרסום יעבוד כשהחיבור יחזור.", "error"), 500);
+  }
+
+  A.edit = true;
+  await loadPending();
+  A.fetchJSON = fetchJSON;
+  A.assetOverride = p => pending.get("/" + String(p).replace(/^\/+/, ""))?.url;
+  A.onRender = decorate;
+  document.execCommand("defaultParagraphSeparator", false, "p");
+  document.body.classList.add("editing");
+  for (const f of Object.keys(A.FONTS)) A.loadFont(f); // so font pickers show real previews
+  buildBar();
+  buildToolbar();
+  bindEvents();
+}
+
+/* ---------- bar, toasts, dialogs ---------- */
+
+function buildBar() {
+  const bar = h(`<div id="ed-bar" dir="rtl">
+    <strong class="ed-logo">✎ מצב עריכה</strong>
+    <span class="ed-hint">לחצו על טקסט או תמונה כדי לשנות · 🎨 לשינוי רקע</span>
+    <span id="ed-status"></span>
+    <span class="ed-spacer"></span>
+    <button type="button" data-act="design">🅰 פונטים וגודל</button>
+    <button type="button" data-act="settings">⚙ הגדרות</button>
+    <button type="button" data-act="discard" id="ed-discard">ביטול השינויים</button>
+    <button type="button" data-act="view" title="הצגת האתר כמו שמבקרים רואים אותו">👁 תצוגה רגילה</button>
+    <button type="button" data-act="logout">יציאה</button>
+    <button type="button" data-act="publish" id="ed-publish" class="ed-primary">פרסום</button>
+  </div>`);
+  document.body.prepend(bar);
+  const fit = () => document.documentElement.style.setProperty("--ed-bar-h", `${bar.offsetHeight}px`);
+  new ResizeObserver(fit).observe(bar);
+  fit();
+  updateBar();
+}
+function updateBar() {
+  const st = document.getElementById("ed-status");
+  if (!st) return;
+  const ch = changedFiles();
+  document.getElementById("ed-publish").disabled = !ch.length;
+  document.getElementById("ed-discard").hidden = !ch.length;
+  if (pubState) { st.textContent = pubState.msg; st.className = pubState.kind || ""; return; }
+  st.className = ch.length ? "dirty" : "";
+  st.textContent = ch.length ? `שינויים שעוד לא פורסמו: ${ch.map(f => LABEL[f] || f).join(", ")}` : "אין שינויים שלא פורסמו";
+}
+const setStatus = (msg, kind = "") => { pubState = { msg, kind }; updateBar(); };
+
+function toast(msg, kind = "") {
+  const t = h(`<div class="ed-toast ${kind}" dir="rtl" role="status">${esc(msg)}</div>`);
+  document.body.append(t);
+  setTimeout(() => t.classList.add("out"), kind === "error" ? 6000 : 3000);
+  setTimeout(() => t.remove(), kind === "error" ? 6600 : 3600);
+}
+
+// buttons: [{label, value, primary, danger}] – value may be a function(dialogEl) → value, or undefined to keep it open
+function modal({ title, body = "", buttons = [{ label: "סגירה", value: null }], wide = false, onOpen }) {
+  return new Promise(resolve => {
+    const m = h(`<div class="ed-modal-back" dir="rtl"><div class="ed-modal${wide ? " wide" : ""}" role="dialog" aria-modal="true">
+      <h2>${title}</h2><div class="ed-modal-body">${body}</div>
+      <div class="ed-modal-btns">${buttons.map((b, i) =>
+        `<button type="button" data-i="${i}" class="${b.primary ? "ed-primary" : ""}${b.danger ? " ed-danger" : ""}">${b.label}</button>`).join("")}</div>
+    </div></div>`);
+    const close = v => { m.remove(); document.removeEventListener("keydown", onKey, true); resolve(v); };
+    const pick = def => {
+      const v = typeof def.value === "function" ? def.value(m) : def.value;
+      if (v !== undefined) close(v);
+    };
+    const onKey = e => {
+      if (e.key === "Escape") { e.stopPropagation(); close(null); }
+      if (e.key === "Enter" && e.target.matches("input:not([type=range])")) {
+        const p = buttons.find(b => b.primary);
+        if (p) { e.preventDefault(); pick(p); }
+      }
+    };
+    m.addEventListener("click", e => {
+      const b = e.target.closest(".ed-modal-btns button");
+      if (b) pick(buttons[+b.dataset.i]);
+      else if (e.target === m) close(null);
+    });
+    document.addEventListener("keydown", onKey, true);
+    document.body.append(m);
+    if (onOpen) onOpen(m);
+    (m.querySelector("input,select") || m.querySelector(".ed-primary"))?.focus();
+  });
+}
+const confirmBox = (text, yes = "אישור", danger = false) =>
+  modal({ title: "רגע לפני", body: `<p>${text}</p>`,
+    buttons: [{ label: "ביטול", value: false }, { label: yes, value: true, primary: !danger, danger }] });
+
+async function showLogin(reason = "") {
+  const repoName = REPO.split("/")[1];
+  const t = await modal({
+    title: "כניסה לעריכת האתר", wide: true,
+    body: `${reason ? `<p class="ed-warn">${esc(reason)}</p>` : ""}
+      <p>כדי לערוך את האתר צריך <b>מפתח עריכה</b> מ-GitHub. יוצרים אותו פעם אחת:</p>
+      <ol>
+        <li>פתחו את <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">דף יצירת מפתח ב-GitHub</a>.</li>
+        <li><b>Token name</b>: עריכת האתר. <b>Expiration</b>: התקופה הארוכה ביותר שמוצעת.</li>
+        <li><b>Repository access</b>: בחרו <b>Only select repositories</b> ואז את <b dir="ltr">${esc(repoName)}</b>.</li>
+        <li><b>Permissions</b>: מצאו את <b>Contents</b> והגדירו <b>Read and write</b>.</li>
+        <li>לחצו <b>Generate token</b>, העתיקו את המפתח (מתחיל ב-<span dir="ltr">github_pat_</span>) והדביקו כאן:</li>
+      </ol>
+      <input id="ed-token" type="password" dir="ltr" placeholder="github_pat_..." autocomplete="off" spellcheck="false">
+      <p class="ed-small">המפתח נשמר רק בדפדפן הזה, ומאפשר לערוך רק את האתר. אפשר לבטל אותו בכל רגע ב-GitHub.</p>`,
+    buttons: [{ label: "ביטול", value: null },
+      { label: "כניסה", primary: true, value: m => m.querySelector("#ed-token").value.trim() || undefined }],
+  });
+  if (!t) return;
+  localStorage.setItem(LS.token, t);
+  try { await gh(""); }
+  catch (e) {
+    localStorage.removeItem(LS.token);
+    return showLogin(e.status === 401 ? "המפתח לא התקבל. בדקו שהעתקתם את כולו." : ghError(e));
+  }
+  sessionStorage.removeItem("aspamia.mode");
+  location.reload();
+}
+
+function addResumeButton() {
+  const b = h(`<button type="button" id="ed-resume" dir="rtl">✎ חזרה לעריכה</button>`);
+  b.addEventListener("click", () => { sessionStorage.removeItem("aspamia.mode"); location.reload(); });
+  const add = () => document.body.append(b);
+  document.body ? add() : addEventListener("DOMContentLoaded", add);
+}
+
+/* ---------- after every render: make things editable ---------- */
+
+async function rerender() {
+  const y = scrollY;
+  await A.render();
+  scrollTo(0, y);
+}
+
+function decorate() {
+  const $$ = s => document.querySelectorAll(s);
+  $$("[data-t=text]").forEach(el => { el.contentEditable = PLAIN; el.spellcheck = true; });
+  $$("[data-t=html]").forEach(el => { el.contentEditable = "true"; });
+  $$("img[data-t=img]").forEach(el => { el.classList.add("ed-img"); el.loading = "eager"; el.title = "לחצו כדי לשנות את התמונה"; });
+  $$("[data-t=imgs]").forEach(el => {
+    const n = arr(getPath(A.files[el.dataset.f], el.dataset.k)).length;
+    if (n < +(el.dataset.max || 99))
+      el.insertAdjacentHTML("beforeend", `<button type="button" class="ed-add-img" data-act="add-img" contenteditable="false">+ הוספת תמונה</button>`);
+  });
+  $$("[data-item]").forEach(el => el.insertAdjacentHTML("afterbegin", itemBar(el)));
+  $$("[data-bg]").forEach(el => {
+    if (!el.querySelector(":scope > .ed-bg-btn"))
+      el.insertAdjacentHTML("afterbegin", `<button type="button" class="ed-bg-btn" data-act="bg" contenteditable="false">🎨 ${BG_LABEL[el.dataset.bg] || "רקע"}</button>`);
+  });
+  closeImgPop();
+  hideToolbar();
+  renderPanel();
+  updateBar();
+}
+
+function itemBar(el) {
+  const obj = getPath(A.files[el.dataset.f], `${el.dataset.k}.${el.dataset.i}`) || {};
+  const isEvent = el.dataset.kind === "event";
+  return `<div class="ed-item-bar" contenteditable="false">
+    <button type="button" data-act="item-up" title="להזיז למקום מוקדם יותר">${isEvent ? "→" : "↑"}</button>
+    <button type="button" data-act="item-down" title="להזיז למקום מאוחר יותר">${isEvent ? "←" : "↓"}</button>
+    ${isEvent ? `<button type="button" data-act="item-toggle">${obj.show === false ? "👁 להציג" : "להסתיר"}</button>` : ""}
+    <button type="button" data-act="item-del" class="ed-danger">מחיקה</button>
+    ${obj.show === false ? `<span class="ed-badge">מוסתר מהמבקרים</span>` : ""}
+  </div>`;
+}
+
+/* ---------- events ---------- */
+
+function bindEvents() {
+  document.addEventListener("input", e => {
+    const el = e.target.closest?.("[data-t=text],[data-t=html]");
+    if (el && el.isContentEditable) sync(el);
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Enter" && e.target.closest?.("[data-t=text]")) { e.preventDefault(); e.target.blur(); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); publish(); }
+  }, true);
+  document.addEventListener("paste", e => {
+    const el = e.target.closest?.("[data-t=text],[data-t=html]");
+    if (!el) return;
+    e.preventDefault(); // paste as plain text, so text copied from Word/Facebook doesn't bring its formatting
+    const text = e.clipboardData.getData("text/plain");
+    document.execCommand("insertText", false, el.dataset.t === "text" ? text.replace(/\s*\n\s*/g, " ") : text);
+  }, true);
+  document.addEventListener("click", onClick, true);
+  document.addEventListener("focusin", e => {
+    if (tb.contains(e.target)) return;
+    const el = e.target.closest?.("[data-t=text],[data-t=html]");
+    if (el) showToolbar(el); else hideToolbar();
+  });
+  document.addEventListener("focusout", () => setTimeout(() => {
+    const ae = document.activeElement;
+    if (tb.contains(ae) || ae?.closest?.("[data-t=text],[data-t=html]") || document.querySelector(".ed-modal-back")) return;
+    hideToolbar();
+  }, 0));
+  document.addEventListener("mousedown", e => {
+    if (imgPop && !imgPop.contains(e.target) && !e.target.closest?.(".ed-img")) closeImgPop();
+  });
+  addEventListener("scroll", () => placeToolbar(), { passive: true });
+  addEventListener("resize", () => placeToolbar());
+}
+
+function sync(el) {
+  const { f, k, t } = el.dataset;
+  setPath(A.files[f], k, t === "text" ? el.innerText.replace(/\s*\n\s*/g, " ").trim() : cleanHTML(el.innerHTML));
+  touch(f);
+  placeToolbar();
+}
+
+function onClick(e) {
+  const t = e.target;
+  const a = t.closest?.("a");
+  if (a && a.closest("[data-t=html],[data-t=text]")) { // links inside text being edited don't navigate
+    e.preventDefault();
+    if (a.classList.contains("button")) openButtonForm(a);
+    return;
+  }
+  const img = t.closest?.("img.ed-img");
+  if (img) { e.preventDefault(); e.stopPropagation(); openImgPop(img); return; }
+  const btn = t.closest?.("[data-act]");
+  if (!btn || btn.closest("#ed-tb")) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const fn = ACTIONS[btn.dataset.act];
+  if (fn) Promise.resolve(fn(btn)).catch(err => { console.error(err); toast("משהו השתבש. נסו שוב.", "error"); });
+}
+
+const itemCtx = el => {
+  const it = el.closest("[data-item]");
+  return { f: it.dataset.f, list: getPath(A.files[it.dataset.f], it.dataset.k), i: +it.dataset.i };
+};
+
+const ACTIONS = {
+  publish: () => publish(),
+  discard: () => discard(),
+  view: () => { sessionStorage.setItem("aspamia.mode", "view"); location.reload(); },
+  logout: () => logout(),
+  design: () => openDesign(),
+  settings: () => openSettings(),
+  bg: el => openBg(el.closest("[data-bg]").dataset.bg),
+  "panel-toggle": el => el.closest("#ed-panel").classList.toggle("collapsed"),
+  "add-img": async el => {
+    const box = el.closest("[data-t=imgs]");
+    const p = await pickImage();
+    if (!p) return;
+    ensureArr(A.files[box.dataset.f], box.dataset.k).push(p);
+    touch(box.dataset.f);
+    rerender();
+  },
+  "add-single": async el => {
+    const p = await pickImage(imgOpts(el.dataset.k));
+    if (!p) return;
+    setPath(A.files[el.dataset.f], el.dataset.k, p);
+    touch(el.dataset.f);
+    rerender();
+  },
+  "item-up": el => moveItem(el, -1),
+  "item-down": el => moveItem(el, 1),
+  "item-toggle": el => {
+    const { f, list, i } = itemCtx(el);
+    list[i].show = list[i].show === false;
+    touch(f);
+    rerender();
+  },
+  "item-del": async el => {
+    const { f, list, i } = itemCtx(el);
+    if (!await confirmBox(`למחוק את "${esc(list[i].title || "הפריט")}"?<br><small>אפשר להתחרט עד הפרסום בעזרת "ביטול השינויים".</small>`, "מחיקה", true)) return;
+    list.splice(i, 1);
+    touch(f);
+    rerender();
+  },
+  "add-event": () => {
+    const evs = A.files.events.events;
+    let n = 1;
+    while (evs.some(e => e.slug === `new-event-${n}`)) n++;
+    const slug = `new-event-${n}`;
+    evs.push({ slug, title: "אירוע חדש", subtitle: "", show: true, background: "", images: [], body: "<p>כתבו כאן את תיאור האירוע.</p>" });
+    touch("events");
+    location.href = `event.html?e=${slug}`;
+  },
+  "add-past": async () => {
+    const p = A.files["past-events"];
+    ensureArr(p, "events").push({ title: "אירוע חדש", images: [], description: "<p>כתבו כאן תיאור קצר.</p>" });
+    touch("past-events");
+    await rerender();
+    [...document.querySelectorAll("[data-item]")].pop()?.scrollIntoView({ block: "center", behavior: "smooth" });
+  },
+  "ev-move-up": () => moveEvent(-1),
+  "ev-move-down": () => moveEvent(1),
+  "ev-del": async () => {
+    const evs = A.files.events.events;
+    const e = evs[A.eventIndex];
+    if (!await confirmBox(`למחוק את האירוע "${esc(e.title)}"?<br><small>אפשר להתחרט עד הפרסום בעזרת "ביטול השינויים".</small>`, "מחיקה", true)) return;
+    evs.splice(A.eventIndex, 1);
+    touch("events");
+    location.href = "events.html";
+  },
+};
+
+function moveItem(el, d) {
+  const { f, list, i } = itemCtx(el);
+  const j = i + d;
+  if (j < 0 || j >= list.length) return;
+  [list[i], list[j]] = [list[j], list[i]];
+  touch(f);
+  rerender();
+}
+function moveEvent(d) {
+  const evs = A.files.events.events, i = A.eventIndex, j = i + d;
+  if (j < 0 || j >= evs.length) return toast(d < 0 ? "האירוע כבר ראשון" : "האירוע כבר אחרון");
+  [evs[i], evs[j]] = [evs[j], evs[i]];
+  touch("events");
+  rerender();
+  toast(`האירוע עכשיו במקום ${j + 1} מתוך ${evs.length}`);
+}
+
+/* ---------- side panel with page settings ---------- */
+
+function renderPanel() {
+  document.getElementById("ed-panel")?.remove();
+  let body = "";
+  if (A.page === "event" && A.eventIndex >= 0) {
+    const e = A.files.events.events[A.eventIndex];
+    body = `<h3>הגדרות האירוע</h3>
+      <label class="ed-check"><input type="checkbox" data-pf="show" ${e.show !== false ? "checked" : ""}> להציג באתר ובתפריט</label>
+      <label>כתובת העמוד (באנגלית)<input data-pf="slug" dir="ltr" value="${esc(e.slug)}" spellcheck="false"></label>
+      <small class="ed-small" id="ed-slug-msg">אותיות אנגליות קטנות, ספרות ומקפים</small>
+      <div class="ed-row"><button type="button" data-act="ev-move-up">↑ מוקדם יותר</button><button type="button" data-act="ev-move-down">↓ מאוחר יותר</button></div>
+      <div class="ed-row"><button type="button" data-act="add-event">+ אירוע חדש</button><button type="button" data-act="ev-del" class="ed-danger">🗑 מחיקה</button></div>`;
+  } else if (A.page === "larp") {
+    const p = A.files["what-is-larp"];
+    body = `<h3>הגדרות העמוד</h3>
+      <label class="ed-check"><input type="checkbox" data-pf="show_kofi" ${p.show_kofi !== false ? "checked" : ""}> להציג קישור Ko-fi בתחתית</label>`;
+  } else return;
+  const panel = h(`<aside id="ed-panel" dir="rtl"><button type="button" class="ed-panel-toggle" data-act="panel-toggle" title="הקטנה / הגדלה">–</button>${body}</aside>`);
+  document.body.append(panel);
+  panel.addEventListener("change", e => {
+    const pf = e.target.dataset.pf;
+    if (pf === "show") { A.files.events.events[A.eventIndex].show = e.target.checked; touch("events"); rerender(); }
+    if (pf === "show_kofi") { A.files["what-is-larp"].show_kofi = e.target.checked; touch("what-is-larp"); rerender(); }
+    if (pf === "slug") {
+      const v = e.target.value.trim().toLowerCase();
+      const evs = A.files.events.events;
+      const msg = panel.querySelector("#ed-slug-msg");
+      if (!/^[a-z0-9-]+$/.test(v)) { msg.textContent = "רק אותיות אנגליות קטנות, ספרות ומקפים"; msg.className = "ed-small ed-err"; return; }
+      if (evs.some((x, i) => x.slug === v && i !== A.eventIndex)) { msg.textContent = "כבר יש אירוע עם הכתובת הזאת"; msg.className = "ed-small ed-err"; return; }
+      evs[A.eventIndex].slug = v;
+      touch("events");
+      history.replaceState(null, "", `event.html?e=${encodeURIComponent(v)}`);
+      rerender();
+    }
+  });
+}
+
+/* ---------- text toolbar: size, font, color, alignment, formatting, links, buttons ---------- */
+
+let tb, cur = null, savedRange = null;
+
+function buildToolbar() {
+  const fonts = Object.keys(A.FONTS).map(f => `<option value="${f}" style="font-family:'${f}'">${f}</option>`).join("");
+  tb = h(`<div id="ed-tb" dir="rtl" hidden>
+    <div class="ed-tb-row">
+      <span class="ed-grp"><button type="button" data-c="smaller" title="הקטנת הטקסט">A−</button><span class="ed-size">100%</span><button type="button" data-c="bigger" title="הגדלת הטקסט">A+</button></span>
+      <select data-c="font" title="פונט"><option value="">פונט רגיל</option>${fonts}</select>
+      <span class="ed-grp"><input type="color" data-c="color" title="צבע הטקסט"><button type="button" data-c="color-reset" title="צבע רגיל">↺</button></span>
+      <span class="ed-grp"><button type="button" data-c="align-right" title="יישור לימין">ימין</button><button type="button" data-c="align-center" title="מרכוז">מרכז</button><button type="button" data-c="align-left" title="יישור לשמאל">שמאל</button></span>
+      <span class="ed-grp ed-rich">
+        <button type="button" data-c="bold" title="מודגש"><b>B</b></button><button type="button" data-c="italic" title="נטוי"><i>I</i></button>
+        <button type="button" data-c="h3" title="כותרת ביניים">כותרת</button><button type="button" data-c="p" title="טקסט רגיל">טקסט</button>
+        <button type="button" data-c="ul" title="רשימה">• רשימה</button>
+        <button type="button" data-c="link">🔗 קישור</button>
+        <button type="button" data-c="button" class="ed-accent">＋ כפתור</button>
+      </span>
+    </div>
+    <div class="ed-tb-form" hidden></div>
+  </div>`);
+  document.body.append(tb);
+  tb.addEventListener("mousedown", e => { if (!e.target.closest("select,input,textarea")) e.preventDefault(); });
+  tb.addEventListener("click", onTbClick);
+  const onIn = e => {
+    if (!cur) return;
+    if (e.target.dataset.c === "font") setStyle(cur, { font: e.target.value });
+    if (e.target.dataset.c === "color") setStyle(cur, { color: e.target.value });
+  };
+  tb.addEventListener("input", onIn);
+  tb.addEventListener("change", onIn);
+}
+
+const styleKey = el => `${el.dataset.k}__style`;
+const curStyle = el => getPath(A.files[el.dataset.f], styleKey(el)) || {};
+const KIND = { text: "text", html: "text", img: "img", imgs: "imgs" };
+
+function setStyle(el, patch) {
+  const f = el.dataset.f;
+  const s = { ...curStyle(el), ...patch };
+  for (const k of Object.keys(s)) if (s[k] === "" || s[k] == null || (k === "s" && +s[k] === 1)) delete s[k];
+  if (Object.keys(s).length) setPath(A.files[f], styleKey(el), s); else deletePath(A.files[f], styleKey(el));
+  const str = A.styleStr(s, KIND[el.dataset.t]);
+  if (str) el.setAttribute("style", str); else el.removeAttribute("style");
+  touch(f);
+  updateTbState();
+  placeToolbar();
+}
+
+function showToolbar(el) {
+  cur = el;
+  tb.hidden = false;
+  tb.querySelector(".ed-rich").hidden = el.dataset.t !== "html";
+  const form = tb.querySelector(".ed-tb-form");
+  form.hidden = true;
+  form.innerHTML = "";
+  updateTbState();
+  placeToolbar();
+}
+function hideToolbar() { if (tb) tb.hidden = true; cur = null; }
+function updateTbState() {
+  if (!cur) return;
+  const s = curStyle(cur);
+  tb.querySelector(".ed-size").textContent = `${Math.round((+s.s || 1) * 100)}%`;
+  tb.querySelector("[data-c=font]").value = s.font || "";
+  tb.querySelector("[data-c=color]").value = /^#[0-9a-f]{6}$/i.test(s.color || "") ? s.color : toHex(getComputedStyle(cur).color);
+  for (const a of ["right", "center", "left"]) tb.querySelector(`[data-c=align-${a}]`).classList.toggle("on", s.align === a);
+}
+function placeToolbar() {
+  if (!cur || !tb || tb.hidden) return;
+  const r = cur.getBoundingClientRect();
+  const top0 = (document.getElementById("ed-bar")?.offsetHeight || 0) + (document.getElementById("site-header")?.offsetHeight || 0) + 6;
+  const w = tb.offsetWidth, hh = tb.offsetHeight;
+  let top = r.top - hh - 8;
+  if (top < top0) top = r.bottom + 8 + hh < innerHeight ? r.bottom + 8 : top0;
+  tb.style.top = `${top + scrollY}px`;
+  tb.style.left = `${clamp(r.right - w, 8, Math.max(8, innerWidth - w - 8)) + scrollX}px`;
+}
+
+function onTbClick(e) {
+  const b = e.target.closest("[data-c]");
+  if (!b || !cur || b.matches("select,input")) return;
+  const c = b.dataset.c;
+  const s = curStyle(cur);
+  if (c === "bigger" || c === "smaller")
+    setStyle(cur, { s: Math.round(clamp((+s.s || 1) + (c === "bigger" ? 0.1 : -0.1), 0.5, 4) * 10) / 10 });
+  else if (c === "color-reset") setStyle(cur, { color: "" });
+  else if (c.startsWith("align-")) { const v = c.slice(6); setStyle(cur, { align: s.align === v ? "" : v }); }
+  else if (c === "bold" || c === "italic") document.execCommand(c);
+  else if (c === "h3" || c === "p") document.execCommand("formatBlock", false, c);
+  else if (c === "ul") document.execCommand("insertUnorderedList");
+  else if (c === "link") openLinkForm();
+  else if (c === "button") openButtonForm();
+}
+
+function saveRange() {
+  const s = getSelection();
+  savedRange = s.rangeCount && cur && cur.contains(s.anchorNode) ? s.getRangeAt(0).cloneRange() : null;
+}
+function restoreRange() {
+  cur.focus();
+  const s = getSelection();
+  s.removeAllRanges();
+  if (savedRange) s.addRange(savedRange);
+  else { const r = document.createRange(); r.selectNodeContents(cur); r.collapse(false); s.addRange(r); }
+}
+
+function showForm(html, handlers) {
+  const form = tb.querySelector(".ed-tb-form");
+  form.innerHTML = html;
+  form.hidden = false;
+  form.querySelectorAll(".ed-seg").forEach(seg => seg.addEventListener("click", e => {
+    const b = e.target.closest("[data-v]");
+    if (b) seg.querySelectorAll("[data-v]").forEach(x => x.classList.toggle("on", x === b));
+  }));
+  const values = () => {
+    const v = {};
+    form.querySelectorAll("input[data-n]").forEach(i => (v[i.dataset.n] = i.value));
+    form.querySelectorAll(".ed-seg[data-n]").forEach(s => (v[s.dataset.n] = s.querySelector(".on")?.dataset.v ?? ""));
+    return v;
+  };
+  const closeForm = () => { form.hidden = true; form.innerHTML = ""; placeToolbar(); };
+  form.onclick = e => {
+    const b = e.target.closest("[data-fa]");
+    if (!b) return;
+    if (b.dataset.fa !== "cancel" && handlers[b.dataset.fa]?.(values()) === false) return;
+    closeForm();
+    if (b.dataset.fa === "cancel") restoreRange();
+  };
+  form.onkeydown = e => {
+    if (e.key === "Enter") { e.preventDefault(); form.querySelector("[data-fa=ok]").click(); }
+    if (e.key === "Escape") { e.preventDefault(); closeForm(); restoreRange(); }
+  };
+  placeToolbar();
+  form.querySelector("input")?.focus();
+}
+
+function openLinkForm() {
+  saveRange();
+  const node = savedRange?.startContainer;
+  const a = (node?.nodeType === 3 ? node.parentElement : node)?.closest?.("a:not(.button)");
+  showForm(`<label>לאן הקישור מוביל <input data-n="url" dir="ltr" placeholder="https://…  או כתובת מייל" value="${a ? esc(a.getAttribute("href")) : ""}"></label>
+    <button type="button" data-fa="ok" class="ed-primary">${a ? "עדכון" : "הוספת קישור"}</button>
+    ${a ? `<button type="button" data-fa="unlink">הסרת הקישור</button>` : ""}
+    <button type="button" data-fa="cancel">ביטול</button>`, {
+    ok: v => {
+      const url = fixUrl(v.url);
+      if (!url) { toast("כתבו לאן הקישור מוביל", "error"); return false; }
+      if (a) { a.setAttribute("href", url); sync(cur); return; }
+      restoreRange();
+      if (getSelection().isCollapsed) document.execCommand("insertHTML", false, `<a href="${esc(url)}">${esc(v.url.trim())}</a>&nbsp;`);
+      else document.execCommand("createLink", false, url);
+    },
+    unlink: () => { a.replaceWith(...a.childNodes); sync(cur); },
+  });
+}
+
+function openButtonForm(existing) {
+  if (existing) { const host = existing.closest("[data-t=html]"); if (host !== cur) showToolbar(host); }
+  else saveRange();
+  const a = existing;
+  const cls = a ? a.className : "";
+  const color = /\bdark\b/.test(cls) ? "dark" : /\blight\b/.test(cls) ? "light" : "";
+  const size = /\bsmall\b/.test(cls) ? "small" : /\blarge\b/.test(cls) ? "large" : "";
+  const seg = (name, opts, val) => `<span class="ed-seg" data-n="${name}">${opts.map(([v, l]) =>
+    `<button type="button" data-v="${v}" class="${val === v ? "on" : ""}">${l}</button>`).join("")}</span>`;
+  showForm(`<label>מה כתוב על הכפתור <input data-n="text" value="${esc(a ? a.textContent : "")}" placeholder="למשל: להרשמה"></label>
+    <label>לאן הוא מוביל <input data-n="url" dir="ltr" value="${a ? esc(a.getAttribute("href")) : ""}" placeholder="https://…"></label>
+    ${seg("color", [["", "צבעוני"], ["dark", "כהה"], ["light", "בהיר"]], color)}
+    ${seg("size", [["small", "קטן"], ["", "רגיל"], ["large", "גדול"]], size)}
+    <button type="button" data-fa="ok" class="ed-primary">${a ? "עדכון" : "הוספת הכפתור"}</button>
+    ${a ? `<button type="button" data-fa="remove" class="ed-danger">מחיקת הכפתור</button>` : ""}
+    <button type="button" data-fa="cancel">ביטול</button>`, {
+    ok: v => {
+      const url = fixUrl(v.url), text = v.text.trim();
+      if (!text || !url) { toast("צריך גם טקסט וגם כתובת לכפתור", "error"); return false; }
+      const c = ["button", v.color, v.size].filter(Boolean).join(" ");
+      if (a) { a.textContent = text; a.setAttribute("href", url); a.className = c; sync(cur); return; }
+      // A new button goes in its own line, after the paragraph the cursor was in.
+      const p = document.createElement("p");
+      p.innerHTML = `<a class="${c}" href="${esc(url)}">${esc(text)}</a>`;
+      let block = savedRange?.startContainer;
+      if (block?.nodeType === 3) block = block.parentElement;
+      while (block && block !== cur && block.parentElement !== cur) block = block.parentElement;
+      if (block && block !== cur) block.after(p); else cur.append(p);
+      sync(cur);
+      cur.focus();
+    },
+    remove: () => { a.remove(); sync(cur); },
+  });
+}
+
+// Keep only simple, safe formatting from the editable text.
+const KEEP = new Set(["P", "BR", "STRONG", "EM", "H2", "H3", "A", "UL", "OL", "LI"]);
+const RENAME = { B: "STRONG", I: "EM", DIV: "P", H1: "H2", H4: "H3", H5: "H3", H6: "H3" };
+const BTN_CLASSES = new Set(["button", "dark", "light", "small", "large"]);
+function cleanHTML(html) {
+  const t = document.createElement("template");
+  t.innerHTML = html;
+  const walk = node => {
+    for (const ch of [...node.childNodes]) {
+      if (ch.nodeType === 3) continue;
+      if (ch.nodeType !== 1) { ch.remove(); continue; }
+      walk(ch);
+      const tag = RENAME[ch.tagName] || ch.tagName;
+      if (!KEEP.has(tag)) { ch.replaceWith(...ch.childNodes); continue; }
+      let el = ch;
+      if (tag !== ch.tagName) { el = document.createElement(tag); el.append(...ch.childNodes); ch.replaceWith(el); }
+      const href = el.tagName === "A" ? el.getAttribute("href") : null;
+      const cls = el.tagName === "A" ? (el.getAttribute("class") || "").split(/\s+/).filter(c => BTN_CLASSES.has(c)) : [];
+      for (const at of [...el.attributes]) el.removeAttribute(at.name);
+      if (el.tagName === "A") {
+        if (href && /^(https?:|mailto:|tel:|#|\/|[\w-]+\.html)/i.test(href)) el.setAttribute("href", href);
+        else { el.replaceWith(...el.childNodes); continue; }
+        if (cls.includes("button")) el.setAttribute("class", cls.join(" "));
+      }
+    }
+  };
+  walk(t.content);
+  return t.innerHTML.replace(/<p>(\s|&nbsp;|<br>)*<\/p>/g, "").trim();
+}
+
+/* ---------- image popover: replace, move, remove, size ---------- */
+
+let imgPop = null;
+function closeImgPop() { imgPop?.remove(); imgPop = null; }
+
+function openImgPop(img) {
+  closeImgPop();
+  const { f, k } = img.dataset;
+  const parts = k.split(".");
+  const last = parts.pop();
+  const parentK = parts.join(".");
+  const inList = /^\d+$/.test(last) && Array.isArray(getPath(A.files[f], parentK));
+  const box = inList ? img.closest("[data-t=imgs]") : null;
+  const optional = img.hasAttribute("data-optional");
+  const sizeKey = inList ? `${box.dataset.k}__style` : `${k}__style`;
+  const st = getPath(A.files[f], sizeKey) || {};
+  const defH = box?.classList.contains("gallery") ? 400 : 340;
+  imgPop = h(`<div id="ed-imgpop" dir="rtl">
+    <button type="button" data-ia="replace" class="ed-primary">🖼 החלפת תמונה</button>
+    ${inList ? `<button type="button" data-ia="prev" title="להזיז ימינה">→</button><button type="button" data-ia="next" title="להזיז שמאלה">←</button>` : ""}
+    ${inList || optional ? `<button type="button" data-ia="remove" class="ed-danger">🗑 הסרה</button>` : ""}
+    <label>${inList ? "גובה התמונות" : "רוחב"}
+      <input type="range" ${inList ? `min="120" max="700" step="10" value="${st.h || defH}" data-size="h"` : `min="10" max="100" step="5" value="${st.w || 100}" data-size="w"`}></label>
+    <button type="button" data-ia="size-reset" class="ed-link">גודל רגיל</button>
+  </div>`);
+  document.body.append(imgPop);
+  const r = img.getBoundingClientRect();
+  imgPop.style.top = `${Math.max(r.top, 60) + scrollY + 8}px`;
+  imgPop.style.left = `${clamp(r.right - imgPop.offsetWidth - 8, 8, innerWidth - imgPop.offsetWidth - 8) + scrollX}px`;
+
+  imgPop.addEventListener("click", async e => {
+    const b = e.target.closest("[data-ia]");
+    if (!b) return;
+    const a = b.dataset.ia;
+    if (a === "replace") {
+      const p = await pickImage(imgOpts(k));
+      if (!p) return;
+      setPath(A.files[f], k, p);
+    } else if (a === "remove") {
+      if (inList) getPath(A.files[f], parentK).splice(+last, 1); else setPath(A.files[f], k, "");
+    } else if (a === "prev" || a === "next") {
+      const list = getPath(A.files[f], parentK), i = +last, j = i + (a === "prev" ? -1 : 1);
+      if (j < 0 || j >= list.length) return;
+      [list[i], list[j]] = [list[j], list[i]];
+    } else if (a === "size-reset") {
+      deletePath(A.files[f], sizeKey);
+    }
+    touch(f);
+    closeImgPop();
+    rerender();
+  });
+  imgPop.addEventListener("input", e => {
+    const s = e.target.dataset.size;
+    if (!s) return;
+    const next = { ...(getPath(A.files[f], sizeKey) || {}), [s]: +e.target.value };
+    setPath(A.files[f], sizeKey, next);
+    touch(f);
+    const target = inList ? box : img;
+    const str = A.styleStr(next, inList ? "imgs" : "img");
+    if (str) target.setAttribute("style", str); else target.removeAttribute("style");
+  });
+}
+
+/* ---------- backgrounds ---------- */
+
+function bgTarget(key) {
+  if (key === "event") {
+    const ev = A.files.events.events[A.eventIndex];
+    return {
+      f: "events",
+      get: () => {
+        const b = { ...(ev.background__style || {}) };
+        if (ev.background) { b.image = ev.background; b.type ||= "image"; }
+        return b;
+      },
+      set: b => {
+        if (!b) { delete ev.background__style; ev.background = ""; return; }
+        const { image, ...rest } = b;
+        ev.background = image || "";
+        ev.background__style = rest;
+      },
+    };
+  }
+  const th = A.files.theme;
+  th.sections ||= {};
+  return {
+    f: "theme",
+    get: () => ({ ...(th.sections[key] || {}) }),
+    set: b => { if (b) th.sections[key] = b; else delete th.sections[key]; },
+  };
+}
+
+function openBg(key) {
+  document.getElementById("ed-bgpane")?.remove();
+  const T = bgTarget(key);
+  const b = T.get();
+  const pane = h(`<aside id="ed-bgpane" dir="rtl">
+    <button type="button" class="ed-x" data-b="close" title="סגירה">✕</button>
+    <h3>${BG_LABEL[key] || "רקע"}</h3>
+    <div class="ed-seg">${[["", "מקורי"], ["color", "צבע"], ["gradient", "מעבר צבעים"], ["image", "תמונה"]]
+      .map(([v, l]) => `<button type="button" data-type="${v}">${l}</button>`).join("")}</div>
+    <div class="ed-bg-fields"></div>
+    <button type="button" class="ed-primary ed-done" data-b="close">סיום</button>
+  </aside>`);
+  document.body.append(pane);
+  const fields = pane.querySelector(".ed-bg-fields");
+  const draw = () => {
+    const t = b.type || "";
+    pane.querySelectorAll("[data-type]").forEach(x => x.classList.toggle("on", x.dataset.type === t));
+    fields.innerHTML = !t ? `<p class="ed-small">העיצוב המקורי של האתר.</p>` : `
+      ${t !== "image" ? `<label>${t === "gradient" ? "צבע ראשון" : "צבע"} <input type="color" data-k="c1" value="${b.c1 || BRAND[0]}"></label>` : ""}
+      ${t === "gradient" ? `<label>צבע שני <input type="color" data-k="c2" value="${b.c2 || BRAND[1]}"></label>` : ""}
+      ${t === "image" ? `<div class="ed-bg-img">${b.image ? `<img src="${esc(A.asset(b.image))}" alt="">` : `<span class="ed-small">עוד לא נבחרה תמונה</span>`}
+        <button type="button" data-b="upload">🖼 ${b.image ? "החלפת התמונה" : "בחירת תמונה"}</button></div>` : ""}
+      ${t !== "color" ? `<label>הכהיה <input type="range" min="0" max="0.85" step="0.05" data-k="dim" value="${b.dim ?? 0}"></label>` : ""}
+      <label>צבע הטקסט <select data-k="text">
+        <option value="">כמו שהוא</option><option value="light"${b.text === "light" ? " selected" : ""}>בהיר</option>
+        <option value="dark"${b.text === "dark" ? " selected" : ""}>כהה</option></select></label>`;
+  };
+  let timer = 0;
+  const apply = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { T.set(b.type ? { ...b } : null); touch(T.f); rerender(); }, 40);
+  };
+  pane.addEventListener("click", async e => {
+    const tbtn = e.target.closest("[data-type]");
+    if (tbtn) {
+      b.type = tbtn.dataset.type;
+      if (b.type === "color" || b.type === "gradient") { b.c1 ||= BRAND[0]; b.c2 ||= BRAND[1]; }
+      if (b.type === "image") b.dim ??= 0.45;
+      draw();
+      if (b.type === "image" && !b.image) return;
+      apply();
+      return;
+    }
+    const act = e.target.closest("[data-b]")?.dataset.b;
+    if (act === "close") pane.remove();
+    if (act === "upload") {
+      const p = await pickImage({ maxW: 1920 });
+      if (!p) return;
+      b.image = p;
+      draw();
+      apply();
+    }
+  });
+  pane.addEventListener("input", e => {
+    const k = e.target.dataset.k;
+    if (!k) return;
+    b[k] = e.target.type === "range" ? +e.target.value : e.target.value;
+    apply();
+  });
+  pane.addEventListener("change", e => { if (e.target.tagName === "SELECT") { b[e.target.dataset.k] = e.target.value; apply(); } });
+  draw();
+}
+
+/* ---------- dialogs: fonts & size, site settings ---------- */
+
+async function openDesign() {
+  const t = A.files.theme;
+  const before = JSON.stringify(t);
+  const opts = sel => Object.keys(A.FONTS).map(f =>
+    `<option value="${f}"${f === (sel || "Assistant") ? " selected" : ""} style="font-family:'${f}'">${f}${f === "Assistant" ? " (המקורי)" : ""}</option>`).join("");
+  const ok = await modal({
+    title: "פונטים וגודל טקסט", wide: true,
+    body: `<div class="ed-form">
+      <label>פונט לכותרות <select data-n="font_heading">${opts(t.font_heading)}</select></label>
+      <label>פונט לטקסט <select data-n="font_body">${opts(t.font_body)}</select></label>
+      <label>גודל הטקסט בכל האתר <span class="ed-range"><input type="range" data-n="text_scale" min="0.85" max="1.3" step="0.05" value="${t.text_scale || 1}"><b class="ed-scale-val"></b></span></label>
+    </div>
+    <p class="ed-small">השינויים מוצגים מאחורי החלון בזמן אמת.<br>
+      לטקסט מסוים (גודל, צבע, פונט): לחצו עליו בעמוד. לרקע של אזור: הכפתור 🎨 רקע בפינה שלו.</p>`,
+    buttons: [{ label: "ביטול", value: false }, { label: "שמירה", value: true, primary: true }],
+    onOpen: m => {
+      const show = () => (m.querySelector(".ed-scale-val").textContent = `${Math.round((+t.text_scale || 1) * 100)}%`);
+      show();
+      m.addEventListener("input", e => {
+        const n = e.target.dataset.n;
+        if (!n) return;
+        t[n] = n === "text_scale" ? +e.target.value : e.target.value;
+        show();
+        rerender();
+      });
+    },
+  });
+  if (ok) touch("theme");
+  else { Object.keys(t).forEach(k => delete t[k]); Object.assign(t, JSON.parse(before)); rerender(); }
+}
+
+async function openSettings() {
+  const s = A.files.site;
+  const F = [["name", "שם האתר"], ["short_name", "שם קצר (בלשונית הדפדפן)"], ["email", "כתובת מייל"],
+    ["facebook_url", "קישור לעמוד הפייסבוק"], ["kofi_url", "קישור Ko-fi"], ["kofi_text", "טקסט הקישור ל-Ko-fi"],
+    ["newsletter_text", "טקסט כפתור רשימת התפוצה"], ["newsletter_url", "קישור לטופס רשימת התפוצה (ריק = בלי כפתור)"]];
+  const v = await modal({
+    title: "הגדרות כלליות", wide: true,
+    body: `<div class="ed-form">${F.map(([k, l]) =>
+      `<label>${l}<input data-n="${k}" value="${esc(s[k] || "")}"${/url|email/.test(k) ? ' dir="ltr"' : ""}></label>`).join("")}</div>
+      <p class="ed-small">את הלוגו מחליפים בלחיצה עליו בעמוד הראשי.</p>`,
+    buttons: [{ label: "ביטול", value: null }, { label: "שמירה", primary: true,
+      value: m => Object.fromEntries([...m.querySelectorAll("[data-n]")].map(i => [i.dataset.n, i.value.trim()])) }],
+  });
+  if (!v) return;
+  for (const k of ["facebook_url", "kofi_url", "newsletter_url"]) v[k] = fixUrl(v[k]);
+  Object.assign(s, v);
+  touch("site");
+  rerender();
+}
+
+/* ---------- publish / discard / logout ---------- */
+
+let publishing = false;
+async function publish() {
+  if (publishing) return;
+  document.activeElement?.blur?.();
+  const files = changedFiles();
+  if (!files.length) return toast("אין שינויים לפרסם");
+  publishing = true;
+  document.getElementById("ed-publish").disabled = true;
+  try {
+    setStatus("בודק…");
+    const conflicts = [];
+    for (const f of files) {
+      let fresh = null;
+      try { fresh = await rawFile(`content/${f}.json`); } catch (e) { if (e.status !== 404) throw e; }
+      if (norm(fresh ?? "null") !== norm(drafts.files[f].base ?? "null")) conflicts.push(f);
+    }
+    if (conflicts.length && !await confirmBox(
+      `מאז שהתחלתם לערוך, מישהו שינה את: <b>${conflicts.map(f => LABEL[f] || f).join(", ")}</b> (אולי דרך Pages CMS).<br>
+       אם תפרסמו עכשיו, הגרסה שלכם תחליף את השינוי ההוא בעמודים האלה.`, "לפרסם בכל זאת")) { setStatus("הפרסום בוטל"); return; }
+
+    const texts = Object.fromEntries(files.map(f => [f, JSON.stringify(drafts.files[f].data, null, 2) + "\n"]));
+    const all = Object.values(texts).join("\n");
+    const imgs = [...pending.values()].filter(p => !p.published && all.includes(p.path));
+    const ref = await ghJSON(`/git/ref/heads/${BRANCH}`);
+    const head = ref.object.sha;
+    const commit = await ghJSON(`/git/commits/${head}`);
+    const tree = [];
+    for (const [n, im] of imgs.entries()) {
+      setStatus(`מעלה תמונות (${n + 1}/${imgs.length})…`);
+      const b64 = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result).split(",")[1]); fr.readAsDataURL(im.blob); });
+      const blob = await ghSend("/git/blobs", { content: b64, encoding: "base64" });
+      tree.push({ path: im.path.replace(/^\//, ""), mode: "100644", type: "blob", sha: blob.sha });
+    }
+    setStatus("מפרסם…");
+    for (const f of files) tree.push({ path: `content/${f}.json`, mode: "100644", type: "blob", content: texts[f] });
+    const newTree = await ghSend("/git/trees", { base_tree: commit.tree.sha, tree });
+    const newCommit = await ghSend("/git/commits", {
+      message: `עדכון מהאתר: ${files.map(f => LABEL[f] || f).join(", ")}`, tree: newTree.sha, parents: [head],
+    });
+    await ghSend(`/git/refs/heads/${BRANCH}`, { sha: newCommit.sha }, "PATCH");
+
+    for (const f of files) raw[f] = texts[f];
+    drafts = { repo: REPO, files: {} };
+    saveDrafts();
+    for (const im of imgs) {
+      im.published = true;
+      im.created = Date.now();
+      try { await idb("readwrite", s => s.put({ path: im.path, blob: im.blob, created: im.created, published: true })); } catch {}
+    }
+    setStatus("✓ פורסם! האתר מתעדכן – זה לוקח דקה-שתיים", "ok");
+    toast("פורסם בהצלחה 🎉");
+    watchLive(files[0], texts[files[0]]);
+  } catch (e) {
+    console.error(e);
+    setStatus("הפרסום לא הצליח", "error");
+    if (e.status === 401) { localStorage.removeItem(LS.token); showLogin(ghError(e)); }
+    else modal({ title: "הפרסום לא הצליח", body: `<p>${esc(ghError(e))}</p><p class="ed-small">השינויים שלכם שמורים בדפדפן ולא נמחקו.</p>` });
+  } finally {
+    publishing = false;
+    updateBar();
+  }
+}
+
+async function watchLive(f, text) {
+  const want = norm(text);
+  for (let i = 0; i < 24; i++) {
+    await sleep(10000);
+    if (pubState?.kind !== "ok") return; // user started editing again
+    try {
+      const r = await fetch(`content/${f}.json?v=${Date.now()}`, { cache: "no-store" });
+      if (r.ok && norm(await r.text()) === want) { setStatus("✓ האתר עודכן – כל המבקרים רואים את השינויים", "ok"); return; }
+    } catch {}
+  }
+  if (pubState?.kind === "ok") setStatus("✓ פורסם. לפעמים לוקח עוד כמה דקות עד שכולם רואים את השינוי", "ok");
+}
+
+async function discard() {
+  if (!await confirmBox("לבטל את כל השינויים שעוד לא פורסמו ולחזור לגרסה שבאתר?", "ביטול השינויים", true)) return;
+  drafts = { repo: REPO, files: {} };
+  saveDrafts();
+  for (const im of pending.values()) if (!im.published) { try { await idb("readwrite", s => s.delete(im.path)); } catch {} }
+  location.reload();
+}
+
+async function logout() {
+  const ch = changedFiles();
+  const msg = ch.length
+    ? "יש שינויים שעוד לא פורסמו. הם יישארו שמורים בדפדפן הזה ויחכו לכניסה הבאה.<br>לצאת ממצב עריכה?"
+    : "לצאת ממצב עריכה? בפעם הבאה תצטרכו להדביק שוב את מפתח העריכה.";
+  if (!await confirmBox(msg, "יציאה")) return;
+  localStorage.removeItem(LS.token);
+  sessionStorage.removeItem("aspamia.mode");
+  location.reload();
+}
