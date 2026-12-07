@@ -133,11 +133,22 @@ function extras(cid) {
     const k = `${cid}.extra.${id}`;
     if (x.type === "img")
       return x.src ? imgTag(x.src, x.alt || "", "x-img", B("layout", `${k}.src`, "img") + U(`x-${id}`)) : "";
-    return `<div class="prose x-text"${B("layout", `${k}.html`, "html")}${U(`x-${id}`)}>${x.html || ""}</div>`;
+    // a copy of a heading keeps its tag and look; a text box is a small article
+    const tag = ["h1", "h2", "h3", "p"].includes(x.tag) ? x.tag : "div";
+    const cls = String(x.cls ?? "prose").replace(/[^\w -]/g, "");
+    const plain = x.kind === "text";
+    return `<${tag} class="${cls} x-text"${B("layout", `${k}.html`, plain ? "text" : "html")}${U(`x-${id}`)}>${plain ? esc(x.html) : x.html || ""}</${tag}>`;
   }).join("");
 }
 
-const UNIT_PROPS = ["--ux", "--uy", "--uw", "--uh", "--uz", "--fx", "--fy", "transform", "transform-origin", "clip-path"];
+const UNIT_PROPS = ["--ux", "--uy", "--uw", "--uh", "--uz", "--fx", "--fy", "transform", "transform-origin", "clip-path",
+  "background-color", "border-radius", "border", "box-shadow", "opacity", "padding", "box-sizing", "--uo", "--ms"];
+const SHADOWS = { 1: "0 4px 14px rgba(0,0,0,.28)", 2: "0 12px 34px rgba(0,0,0,.5)" };
+const isPhone = (A.isPhone = () => innerWidth < FREE_MIN);
+const rgba = (hex, a) => {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${clamp(+a, 0, 1)})`;
+};
 // Apply positions, hiding and image crops from layout.json to the rendered page.
 A.applyLayout = function applyLayout(root = document) {
   const L = lay();
@@ -147,6 +158,8 @@ A.applyLayout = function applyLayout(root = document) {
     fz.classList.toggle("on", on);
     if (on) { fz.style.setProperty("--W", +c.W); fz.style.setProperty("--H", +c.H || 300); }
     else fz.removeAttribute("style");
+    // an order chosen for phones: the area's elements become one column in that order
+    fz.classList.toggle("mflat", Object.values(c.items || {}).some(it => it.m?.o != null));
     fz.querySelectorAll("[data-u]").forEach(u => {
       if (u.closest(".fz") !== fz) return;
       A.applyUnit(u, c.items?.[u.dataset.u] || {}, on);
@@ -170,10 +183,22 @@ A.applyUnit = function applyUnit(u, it, on) {
       const k = 1 - 1 / z, r = n => Math.round(n * 100) / 100;
       u.style.transform = `scale(${z})`;
       u.style.transformOrigin = `${fx}% ${fy}%`;
-      u.style.clipPath = `inset(${r(fy * k)}% ${r((100 - fx) * k)}% ${r((100 - fy) * k)}% ${r(fx * k)}%)`;
+      u.style.clipPath = `inset(${r(fy * k)}% ${r((100 - fx) * k)}% ${r((100 - fy) * k)}% ${r(fx * k)}%${+it.box?.r ? ` round ${r(+it.box.r / z)}px` : ""})`;
     }
   }
-  u.hidden = !!it.hide;
+  // box look: background, rounded corners, frame, shadow, transparency
+  const b = it.box || {};
+  if (isColor(b.bg)) u.style.backgroundColor = /^#[0-9a-f]{6}$/i.test(b.bg) ? rgba(b.bg, b.bga ?? 1) : b.bg;
+  if (+b.r) u.style.borderRadius = `${clamp(+b.r, 0, 999)}px`;
+  if (+b.bw) u.style.border = `${clamp(+b.bw, 0, 20)}px solid ${isColor(b.bc) ? b.bc : "#000"}`;
+  if (SHADOWS[b.sh]) u.style.boxShadow = SHADOWS[b.sh];
+  if (b.op != null && +b.op < 1) u.style.opacity = clamp(+b.op, 0.05, 1);
+  if (u.tagName !== "IMG" && (isColor(b.bg) || +b.bw)) { u.style.padding = `${clamp(+(b.pad ?? 16), 0, 80)}px`; u.style.boxSizing = "border-box"; }
+  // phones: own order, own text size, hide only there
+  const m = it.m || {};
+  if (m.o != null) u.style.setProperty("--uo", +m.o);
+  if (+m.s) u.style.setProperty("--ms", clamp(+m.s, 0.5, 4));
+  u.hidden = !!it.hide || (isPhone() && !!m.hide);
 };
 // Grow an area if its content got taller, and scale it down on screens narrower than it was designed for.
 A.fitFree = function fitFree(root = document) {
@@ -189,7 +214,13 @@ A.fitFree = function fitFree(root = document) {
   });
 };
 let fitTimer = 0;
-addEventListener("resize", () => { clearTimeout(fitTimer); fitTimer = setTimeout(() => A.fitFree(), 80); });
+let wasPhone = isPhone();
+addEventListener("resize", () => {
+  clearTimeout(fitTimer);
+  fitTimer = setTimeout(() => {
+    if (isPhone() !== wasPhone) { wasPhone = isPhone(); A.applyLayout(); } else A.fitFree();
+  }, 80);
+});
 document.addEventListener("load", e => { if (e.target.tagName === "IMG") A.fitFree(); }, true);
 
 /* ---------- data ---------- */

@@ -7,6 +7,7 @@ import * as LY from "./editor-layout.js";
 let A; // window.ASPAMIA from site.js
 
 const BRANCH = "main";
+const IN_FRAME = window.self !== window.top; // the phone view opens the site inside a narrow frame
 const LS = { token: "aspamia.gh", drafts: "aspamia.drafts", api: "aspamia.api", repo: "aspamia.repo" };
 const API = localStorage.getItem(LS.api) || "https://api.github.com";
 const REPO = detectRepo();
@@ -326,6 +327,7 @@ function buildBar() {
     <span class="ed-spacer"></span>
     <button type="button" data-act="undo" id="ed-undo" title="ביטול הפעולה האחרונה (Ctrl+Z)" disabled>↶ בטל</button>
     <button type="button" data-act="redo" id="ed-redo" title="החזרת הפעולה (Ctrl+Y)" disabled>↷ חזור</button>
+    <button type="button" data-act="phone" class="ed-phone-btn" title="איך האתר נראה בטלפון, וסידור מיוחד לטלפון">📱 תצוגת טלפון</button>
     <button type="button" data-act="bg" id="ed-pagebg" hidden title="תמונה או צבע לרקע של כל העמוד">🎨 רקע העמוד</button>
     <button type="button" data-act="design">🅰 פונטים וגודל</button>
     <button type="button" data-act="settings">⚙ הגדרות</button>
@@ -335,6 +337,10 @@ function buildBar() {
     <button type="button" data-act="publish" id="ed-publish" class="ed-primary">פרסום</button>
   </div>`);
   document.body.prepend(bar);
+  if (IN_FRAME) {
+    document.body.classList.add("ed-in-frame");
+    bar.querySelector(".ed-logo").textContent = "📱 עריכה לטלפון";
+  }
   const fit = () => document.documentElement.style.setProperty("--ed-bar-h", `${bar.offsetHeight}px`);
   new ResizeObserver(fit).observe(bar);
   fit();
@@ -553,6 +559,8 @@ const ACTIONS = {
   view: () => { sessionStorage.setItem("aspamia.mode", "view"); location.reload(); },
   logout: () => logout(),
   undo: () => undoRedo(-1),
+  phone: () => openPhone(),
+  "phone-done": () => (IN_FRAME ? parent.postMessage({ aspamia: "phone-done" }, location.origin) : closePhone()),
   redo: () => undoRedo(1),
   design: () => openDesign(),
   settings: () => openSettings(),
@@ -648,6 +656,37 @@ function moveEvent(d) {
   rerender();
   toast(`האירוע עכשיו במקום ${j + 1} מתוך ${evs.length}`);
 }
+
+/* ---------- phone view: the same page in a phone-sized frame ---------- */
+
+function openPhone() {
+  document.activeElement?.blur?.();
+  LY.deselect();
+  const url = new URL(location.href);
+  url.searchParams.delete("edit");
+  const ov = h(`<div id="ed-phone" dir="rtl">
+    <div class="ed-phone-top"><b>📱 תצוגת טלפון</b>
+      <span>כאן קובעים סדר, הסתרה וגודל טקסט <b>רק לטלפונים</b> (בחירת אלמנט ← ▲ ▼ / 🙈). שינוי של טקסט או תמונה חל על כל המסכים.</span>
+      <button type="button" data-act="phone-done" class="ed-primary">✓ חזרה לתצוגת מחשב</button></div>
+    <iframe src="${esc(url.href)}" title="תצוגת טלפון"></iframe>
+  </div>`);
+  document.body.append(ov);
+  document.body.classList.add("ed-phone-open");
+}
+// The frame saved its changes in this browser: load them here too.
+async function closePhone() {
+  document.getElementById("ed-phone")?.remove();
+  document.body.classList.remove("ed-phone-open");
+  drafts = loadDrafts();
+  for (const [f, d] of Object.entries(drafts.files)) A.files[f] = d.data;
+  await loadPending();
+  hist.list = [];
+  hist.i = -1;
+  await rerender();
+}
+addEventListener("message", e => {
+  if (e.origin === location.origin && e.data?.aspamia === "phone-done" && !IN_FRAME) closePhone();
+});
 
 /* ---------- side panel with page settings ---------- */
 
@@ -750,11 +789,14 @@ function showToolbar(el) {
   updateTbState();
   placeToolbar();
 }
+// On a phone-sized screen the size buttons set the size for phones only.
+const phoneText = () => cur && innerWidth < A.FREE_MIN && cur.closest(".fz") && cur.dataset.u;
 function hideToolbar() { if (tb) tb.hidden = true; cur = null; }
 function updateTbState() {
   if (!cur) return;
   const s = curStyle(cur);
-  tb.querySelector(".ed-size").textContent = `${Math.round((+s.s || 1) * 100)}%`;
+  tb.querySelector(".ed-size").textContent = phoneText() ? `📱 ${Math.round(LY.phoneSize(cur) * 100)}%` : `${Math.round((+s.s || 1) * 100)}%`;
+  tb.querySelector(".ed-size").title = phoneText() ? "גודל הטקסט בטלפונים בלבד" : "";
   tb.querySelector("[data-c=font]").value = s.font || "";
   tb.querySelector("[data-c=color]").value = /^#[0-9a-f]{6}$/i.test(s.color || "") ? s.color : toHex(getComputedStyle(cur).color);
   for (const a of ["right", "center", "left"]) tb.querySelector(`[data-c=align-${a}]`).classList.toggle("on", s.align === a);
@@ -776,7 +818,8 @@ function onTbClick(e) {
   if (!b || !cur || b.matches("select,input")) return;
   const c = b.dataset.c;
   const s = curStyle(cur);
-  if (c === "bigger" || c === "smaller")
+  if ((c === "bigger" || c === "smaller") && phoneText()) { LY.setPhoneSize(cur, c === "bigger" ? 0.1 : -0.1); updateTbState(); placeToolbar(); }
+  else if (c === "bigger" || c === "smaller")
     setStyle(cur, { s: Math.round(clamp((+s.s || 1) + (c === "bigger" ? 0.1 : -0.1), 0.5, 4) * 10) / 10 });
   else if (c === "color-reset") setStyle(cur, { color: "" });
   else if (c.startsWith("align-")) { const v = c.slice(6); setStyle(cur, { align: s.align === v ? "" : v }); }

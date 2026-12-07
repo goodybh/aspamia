@@ -247,3 +247,12 @@ img[data-u] { object-position: var(--fx, 50%) var(--fy, 50%); }
     height: calc(var(--uh, 240) * 1px); min-height: 0; max-height: none; aspect-ratio: auto; object-fit: cover;
   }
 }
+
+/* phones: order and text size chosen in the editor's phone view */
+@media (max-width: 820px) {
+  .fz.mflat > .fz-in { display: flex; flex-direction: column; }
+  .fz.mflat [data-wrap] { display: contents; }
+  .fz.mflat [data-u] { order: var(--uo, 0); }
+  [data-u][style*="--ms"] { --s: var(--ms) !important; }
+  :where([data-u][style*="--ms"]) { font-size: calc(1em * var(--s)); }
+}

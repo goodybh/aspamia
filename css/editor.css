@@ -269,3 +269,32 @@ body.ed-dragging, body.ed-dragging * { cursor: grabbing !important; user-select:
   .ed-fz-bar:not(:has([data-fz=hidden])) { display: none; }
   .ed-fz-bar { opacity: 1; }
 }
+
+/* ---------- more selection tools ---------- */
+.ed-sel-bar { flex-wrap: wrap; width: max-content; max-width: min(720px, calc(100vw - 20px)); }
+.ed-sel-sub { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; width: 100%; padding-top: 5px; margin-top: 2px; border-top: 1px solid #e2e8f0; }
+#ed-sel .ed-sel-bar button.on { background: #dbeafe; border-color: var(--ed); }
+.ed-multi { outline: 2px dashed var(--ed) !important; outline-offset: 2px; }
+@media (max-width: 820px) { .ed-sel-bar { right: auto; left: 50%; transform: translateX(-50%); position: fixed; top: auto !important; bottom: 10px !important; } }
+
+/* box look pane */
+.ed-boxpane label:has(input[type=range]) { display: grid; }
+.ed-boxpane .ed-check { display: flex !important; align-items: center; gap: 8px; color: var(--ed-dark) !important; }
+.ed-boxpane .ed-row { display: flex; gap: 6px; margin-top: 12px; }
+.ed-boxpane .ed-row button { flex: 1; }
+.ed-boxpane .ed-primary { background: var(--ed) !important; color: #fff !important; border-color: var(--ed) !important; }
+#ed-bgpane .ed-seg button.on { background: #dbeafe !important; }
+
+/* ---------- phone view ---------- */
+#ed-phone {
+  position: fixed; inset: 0; z-index: 1500; display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding: 12px; background: rgba(15, 23, 42, .88); font: 14px/1.4 "Assistant", sans-serif;
+}
+.ed-phone-top { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: center; max-width: 820px; color: #e2e8f0; text-align: center; }
+.ed-phone-top b { color: #fff; }
+.ed-phone-top button { border: 0; border-radius: 7px; padding: 7px 16px; background: var(--ed); color: #fff; font: 700 14px "Assistant", sans-serif; cursor: pointer; }
+#ed-phone iframe { flex: 1; width: 390px; max-width: 100%; max-height: 880px; border: 10px solid #020617; border-radius: 30px; background: #fff; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+body.ed-phone-open { overflow: hidden; }
+body.ed-in-frame #ed-bar > :not(.ed-logo):not(#ed-undo):not(#ed-redo):not(.ed-spacer) { display: none; }
+body.ed-in-frame #ed-bar { padding: 6px 10px; }
+@media (max-width: 820px) { body:not(.ed-in-frame) .ed-phone-btn { display: none; } }
