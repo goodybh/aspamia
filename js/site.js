@@ -4,7 +4,10 @@
 
    עיצוב לכל אלמנט נשמר ליד הערך עצמו, במפתח עם הסיומת __style
    (למשל "quote__style": {"s": 1.2, "font": "Rubik", "color": "#ffffff", "align": "center"}).
-   פונטים כלליים ורקעים של אזורים נשמרים ב-content/theme.json. */
+   פונטים כלליים ורקעים של אזורים נשמרים ב-content/theme.json.
+   מיקום חופשי של אלמנטים, הסתרה וחיתוך תמונות נשמרים ב-content/layout.json:
+   כל "אזור" (data-free) הוא משטח עיצוב, וכל אלמנט בו (data-u) יכול לקבל מיקום וגודל משלו.
+   במחשב האזור מוצג בדיוק כפי שעוצב (ומוקטן באופן יחסי במסכים צרים); בטלפון האלמנטים מסודרים אחד מתחת לשני. */
 
 const PAGE = document.body.dataset.page;
 const SCRIPT_URL = document.currentScript.src;
@@ -70,13 +73,14 @@ const styleStr = (A.styleStr = (s, kind) => {
 });
 
 // Background of a section: {type: color|gradient|image, c1, c2, image, dim: 0-0.9, text: light|dark}
-const bgStr = (A.bgStr = (b, image) => {
+// fixed: for tall areas (a whole page) – the image is drawn at screen size instead of being blown up to the page height.
+const bgStr = (A.bgStr = (b, image, fixed = false) => {
   if (!b || typeof b !== "object") return "";
   const out = [];
   const dim = clamp(+b.dim || 0, 0, 0.9);
   const ov = dim ? `linear-gradient(rgba(0,0,0,${dim}),rgba(0,0,0,${dim})),` : "";
   const img = b.image || image;
-  if (b.type === "image" && img) out.push(`background:${ov}url("${absUrl(img)}") center/cover`);
+  if (b.type === "image" && img) out.push(`${fixed ? "--bgfix:" : "background:"}${ov}url("${absUrl(img)}") center/cover no-repeat`);
   else if (b.type === "gradient" && isColor(b.c1) && isColor(b.c2)) out.push(`background:${ov}linear-gradient(100deg,${b.c1},${b.c2})`);
   else if (b.type === "color" && isColor(b.c1)) out.push(`background:${b.c1}`);
   if (b.text === "light") out.push("color:#fff");
@@ -96,6 +100,8 @@ const maxAttr = n => (A.edit ? ` data-max="${n}"` : "");
 // A section with an editable background stored in theme.json → sections[key].
 const section = key =>
   (A.edit ? ` data-bg="${key}"` : "") + styleAttr(bgStr(getPath(A.files.theme, `sections.${key}`)));
+// Page-level areas get the sharp, screen-sized background.
+const PAGE_BG = new Set(["past_page", "page_home", "page_larp", "page_events"]);
 
 function applyTheme(t = {}) {
   const r = document.documentElement.style;
@@ -107,10 +113,84 @@ function applyTheme(t = {}) {
   else r.removeProperty("--scale");
 }
 function applySectionBg(el, key) {
-  const s = bgStr(getPath(A.files.theme, `sections.${key}`));
+  const s = bgStr(getPath(A.files.theme, `sections.${key}`), "", PAGE_BG.has(key));
   if (s) el.setAttribute("style", s); else el.removeAttribute("style");
   if (A.edit) el.dataset.bg = key; else delete el.dataset.bg;
 }
+
+/* ---------- free layout (content/layout.json) ---------- */
+
+const lay = () => A.files.layout || {};
+const FREE_MIN = (A.FREE_MIN = 821); // free positions are used from this screen width up
+// An area that can be designed freely. cid = its key in layout.json.
+const FZ = cid => (cid ? `<div class="fz" data-free="${cid}"><div class="fz-in">` : "");
+const FZE = cid => (cid ? `${extras(cid)}</div></div>` : "");
+const U = label => ` data-u="${label}"`;
+// Elements added in the editor (text boxes, images, buttons) live in layout.json too.
+function extras(cid) {
+  const ex = lay()[cid]?.extra || {};
+  return Object.entries(ex).map(([id, x]) => {
+    const k = `${cid}.extra.${id}`;
+    if (x.type === "img")
+      return x.src ? imgTag(x.src, x.alt || "", "x-img", B("layout", `${k}.src`, "img") + U(`x-${id}`)) : "";
+    return `<div class="prose x-text"${B("layout", `${k}.html`, "html")}${U(`x-${id}`)}>${x.html || ""}</div>`;
+  }).join("");
+}
+
+const UNIT_PROPS = ["--ux", "--uy", "--uw", "--uh", "--uz", "--fx", "--fy", "transform", "transform-origin", "clip-path"];
+// Apply positions, hiding and image crops from layout.json to the rendered page.
+A.applyLayout = function applyLayout(root = document) {
+  const L = lay();
+  root.querySelectorAll(".fz").forEach(fz => {
+    const c = L[fz.dataset.free] || {};
+    const on = !!(c.free && +c.W);
+    fz.classList.toggle("on", on);
+    if (on) { fz.style.setProperty("--W", +c.W); fz.style.setProperty("--H", +c.H || 300); }
+    else fz.removeAttribute("style");
+    fz.querySelectorAll("[data-u]").forEach(u => {
+      if (u.closest(".fz") !== fz) return;
+      A.applyUnit(u, c.items?.[u.dataset.u] || {}, on);
+    });
+  });
+  A.fitFree(root);
+};
+A.applyUnit = function applyUnit(u, it, on) {
+  for (const p of UNIT_PROPS) u.style.removeProperty(p);
+  if (on && it.w != null) {
+    u.style.setProperty("--ux", Math.round(+it.x || 0));
+    u.style.setProperty("--uy", Math.round(+it.y || 0));
+    u.style.setProperty("--uw", Math.round(+it.w));
+    if (it.h != null) u.style.setProperty("--uh", Math.round(+it.h));
+  }
+  if (on && it.z) u.style.setProperty("--uz", +it.z);
+  if (u.tagName === "IMG") {
+    const fx = clamp(it.fx ?? 50, 0, 100), fy = clamp(it.fy ?? 50, 0, 100), z = clamp(+it.zoom || 1, 1, 4);
+    if (it.fx != null || it.fy != null) { u.style.setProperty("--fx", `${fx}%`); u.style.setProperty("--fy", `${fy}%`); }
+    if (z > 1.001) { // zoom in around the focal point, clipped back to the frame
+      const k = 1 - 1 / z, r = n => Math.round(n * 100) / 100;
+      u.style.transform = `scale(${z})`;
+      u.style.transformOrigin = `${fx}% ${fy}%`;
+      u.style.clipPath = `inset(${r(fy * k)}% ${r((100 - fx) * k)}% ${r((100 - fy) * k)}% ${r(fx * k)}%)`;
+    }
+  }
+  u.hidden = !!it.hide;
+};
+// Grow an area if its content got taller, and scale it down on screens narrower than it was designed for.
+A.fitFree = function fitFree(root = document) {
+  if (innerWidth < FREE_MIN) return;
+  root.querySelectorAll(".fz.on").forEach(fz => {
+    const W = +fz.style.getPropertyValue("--W"), H = +fz.style.getPropertyValue("--H");
+    let bottom = 0;
+    fz.firstElementChild.querySelectorAll("[data-u]").forEach(u => {
+      if (!u.hidden && u.closest(".fz") === fz) bottom = Math.max(bottom, u.offsetTop + u.offsetHeight);
+    });
+    fz.style.setProperty("--Hc", Math.max(H, Math.ceil(bottom)));
+    fz.style.setProperty("--fs", Math.min(1, fz.clientWidth / W) || 1);
+  });
+};
+let fitTimer = 0;
+addEventListener("resize", () => { clearTimeout(fitTimer); fitTimer = setTimeout(() => A.fitFree(), 80); });
+document.addEventListener("load", e => { if (e.target.tagName === "IMG") A.fitFree(); }, true);
 
 /* ---------- data ---------- */
 
@@ -182,7 +262,7 @@ const imgTag = (src, alt = "", cls = "", bind = "") =>
   `<img src="${esc(asset(src))}" alt="${esc(alt)}" loading="lazy"${cls ? ` class="${cls}"` : ""}${bind}>`;
 // A list of images; keeps each image's index so the editor can address it.
 const imgList = (f, k, srcs, alt = "") =>
-  arr(srcs).map((s, i) => (s ? imgTag(s, alt, "", A.edit ? ` data-f="${f}" data-k="${k}.${i}" data-t="img"` : "") : "")).join("");
+  arr(srcs).map((s, i) => (s ? imgTag(s, alt, "", (A.edit ? ` data-f="${f}" data-k="${k}.${i}" data-t="img"` : "") + U(`img${i}`)) : "")).join("");
 const addImgBtn = (f, k, label) =>
   `<button type="button" class="ed-add-single" data-act="add-single" data-f="${f}" data-k="${k}">${label}</button>`;
 
@@ -192,32 +272,39 @@ const pages = {
   async home(main, site) {
     const h = await load("home");
     setTitle(site, "");
+    applySectionBg(main, "page_home");
     main.innerHTML = `
-      <section class="hero"${section("hero")}>${imgTag(site.logo, site.name, "", B("site", "logo", "img"))}</section>
-      <section class="band"${section("home_band")}>
-        <p class="quote"${B("home", "quote", "text", "ציטוט")}>${esc(h.quote)}</p>
-        <p class="source"${B("home", "quote_source", "text", "מקור הציטוט")}>${esc(h.quote_source)}</p>
-        <p class="tagline"${B("home", "tagline", "text", "שורת משנה")}>${esc(h.tagline)}</p>
+      <section class="hero"${section("hero")}>${FZ("home-hero")}
+        ${imgTag(site.logo, site.name, "", B("site", "logo", "img") + U("logo"))}${FZE("home-hero")}</section>
+      <section class="band"${section("home_band")}>${FZ("home-band")}
+        <p class="quote"${B("home", "quote", "text", "ציטוט")}${U("quote")}>${esc(h.quote)}</p>
+        <p class="source"${B("home", "quote_source", "text", "מקור הציטוט")}${U("source")}>${esc(h.quote_source)}</p>
+        <p class="tagline"${B("home", "tagline", "text", "שורת משנה")}${U("tagline")}>${esc(h.tagline)}</p>${FZE("home-band")}
       </section>
-      <section class="prose narrow center"${B("home", "intro", "html")}>${h.intro || ""}</section>
-      <section class="gallery"${B("home", "gallery", "imgs")}${maxAttr(6)}>${imgList("home", "gallery", h.gallery)}</section>`;
+      <section class="intro-sec"${section("home_intro")}>${FZ("home-intro")}
+        <div class="prose narrow center"${B("home", "intro", "html")}${U("intro")}>${h.intro || ""}</div>${FZE("home-intro")}</section>
+      <section class="gallery-sec"${section("home_gallery")}>${FZ("home-gallery")}
+        <div class="gallery" data-wrap${B("home", "gallery", "imgs")}${maxAttr(6)}>${imgList("home", "gallery", h.gallery)}</div>${FZE("home-gallery")}</section>`;
   },
 
   async larp(main, site) {
     const p = await load("what-is-larp");
     setTitle(site, "מה זה משחק תפקידים חי");
+    applySectionBg(main, "page_larp");
     main.innerHTML = `
-      <header class="page-band"${section("larp_band")}><h1${B("what-is-larp", "title", "text", "כותרת")}>${esc(p.title)}</h1></header>
-      <article class="prose narrow">
-        ${p.image ? imgTag(p.image, p.title, "lead", B("what-is-larp", "image", "img") + (A.edit ? " data-optional" : ""))
+      <header class="page-band"${section("larp_band")}>${FZ("larp-head")}
+        <h1${B("what-is-larp", "title", "text", "כותרת")}${U("title")}>${esc(p.title)}</h1>${FZE("larp-head")}</header>
+      <article class="prose narrow larp-body">${FZ("larp-body")}
+        ${p.image ? imgTag(p.image, p.title, "lead", B("what-is-larp", "image", "img") + U("lead") + (A.edit ? " data-optional" : ""))
           : A.edit ? addImgBtn("what-is-larp", "image", "+ הוספת תמונה בראש העמוד") : ""}
-        <div${B("what-is-larp", "body", "html")}>${p.body || ""}</div>
+        <div${B("what-is-larp", "body", "html")}${U("body")}>${p.body || ""}</div>${FZE("larp-body")}
       </article>`;
     return { kofi: p.show_kofi !== false };
   },
 
   async events(main, site, events) {
     setTitle(site, events.title);
+    applySectionBg(main, "page_events");
     const shown = events.events.map((e, i) => ({ e, i })).filter(({ e }) => A.edit || e.show !== false);
     const card = ({ e, i }) => {
       const pic = e.background || arr(e.images).find(Boolean);
@@ -231,8 +318,9 @@ const pages = {
         : `<a class="card" href="${href}">${inner}</a>`;
     };
     main.innerHTML = `
-      <header class="page-band"${section("events_band")}><h1${B("events", "title", "text", "כותרת")}>${esc(events.title)}</h1>
-        ${has(events.intro) || A.edit ? `<p${B("events", "intro", "text", "טקסט מתחת לכותרת")}>${esc(events.intro)}</p>` : ""}</header>
+      <header class="page-band"${section("events_band")}>${FZ("events-head")}
+        <h1${B("events", "title", "text", "כותרת")}${U("title")}>${esc(events.title)}</h1>
+        ${has(events.intro) || A.edit ? `<p${B("events", "intro", "text", "טקסט מתחת לכותרת")}${U("intro")}>${esc(events.intro)}</p>` : ""}${FZE("events-head")}</header>
       <section class="cards">
         ${shown.map(card).join("") || (A.edit ? "" : `<p class="empty">אין כרגע אירועים פתוחים – עקבו אחרינו בפייסבוק.</p>`)}
         ${A.edit ? `<button type="button" class="ed-add-card" data-act="add-event">+ אירוע חדש</button>` : ""}
@@ -250,24 +338,24 @@ const pages = {
         <p><a href="events.html">לכל האירועים שלנו</a></p></header>`;
       return;
     }
-    const K = `events.${idx}`;
+    const K = `events.${idx}`, cid = `ev-${e.slug}`;
     setTitle(site, e.title);
     document.body.classList.add("dark");
-    const own = bgStr(e.background__style, e.background);
+    // The background is drawn at screen size (sharp), not stretched over the whole page height.
+    const own = e.background__style?.type ? bgStr(e.background__style, e.background, true)
+      : e.background ? `--bgfix:linear-gradient(rgba(10,4,12,.5),rgba(10,4,12,.72)),url("${absUrl(e.background)}") center/cover no-repeat` : "";
     if (own) main.setAttribute("style", own);
-    // Absolute URL: a relative url() inside a CSS variable would resolve against css/, not the page.
-    else if (e.background) document.body.style.setProperty("--event-bg", `url("${absUrl(e.background)}")`);
     else document.body.classList.add("no-bg");
     if (A.edit) main.dataset.bg = "event";
     const hasImgs = arr(e.images).some(Boolean) || A.edit;
     main.innerHTML = `
-      <article class="event">
-        <h1 class="glow"${B("events", `${K}.title`, "text", "שם האירוע")}>${esc(e.title)}</h1>
-        ${has(e.subtitle) || A.edit ? `<p class="subtitle"${B("events", `${K}.subtitle`, "text", "משפט תיאור קצר")}>${esc(e.subtitle)}</p>` : ""}
-        <div class="event-layout${hasImgs ? "" : " no-images"}">
-          <div class="prose"${B("events", `${K}.body`, "html")}>${e.body || ""}</div>
-          ${hasImgs ? `<div class="event-images"${B("events", `${K}.images`, "imgs")}${maxAttr(6)}>${imgList("events", `${K}.images`, e.images, e.title)}</div>` : ""}
-        </div>
+      <article class="event">${FZ(cid)}
+        <h1 class="glow"${B("events", `${K}.title`, "text", "שם האירוע")}${U("title")}>${esc(e.title)}</h1>
+        ${has(e.subtitle) || A.edit ? `<p class="subtitle"${B("events", `${K}.subtitle`, "text", "משפט תיאור קצר")}${U("subtitle")}>${esc(e.subtitle)}</p>` : ""}
+        <div class="event-layout${hasImgs ? "" : " no-images"}" data-wrap>
+          <div class="prose"${B("events", `${K}.body`, "html")}${U("body")}>${e.body || ""}</div>
+          ${hasImgs ? `<div class="event-images" data-wrap${B("events", `${K}.images`, "imgs")}${maxAttr(6)}>${imgList("events", `${K}.images`, e.images, e.title)}</div>` : ""}
+        </div>${FZE(cid)}
       </article>`;
   },
 
@@ -277,15 +365,15 @@ const pages = {
     document.body.classList.add("dark", "stars");
     applySectionBg(main, "past_page");
     main.innerHTML = `
-      <header class="past-head"><h1${B("past-events", "title", "text", "כותרת")}>${esc(p.title)}</h1>
-        ${has(p.intro) || A.edit ? `<p${B("past-events", "intro", "text", "טקסט מתחת לכותרת")}>${esc(p.intro)}</p>` : ""}</header>
+      <header class="past-head">${FZ("past-head")}<h1${B("past-events", "title", "text", "כותרת")}${U("title")}>${esc(p.title)}</h1>
+        ${has(p.intro) || A.edit ? `<p${B("past-events", "intro", "text", "טקסט מתחת לכותרת")}${U("intro")}>${esc(p.intro)}</p>` : ""}${FZE("past-head")}</header>
       ${arr(p.events).map((ev, i) => {
         const n = arr(ev.images).filter(Boolean).length;
-        const K = `events.${i}`;
-        return `<section class="past-item${n || A.edit ? "" : " no-images"}"${item("past-events", "events", i)}>
-          <div class="past-text"><h2${B("past-events", `${K}.title`, "text", "שם")}>${esc(ev.title)}</h2>
-            <div class="prose"${B("past-events", `${K}.description`, "html")}>${ev.description || ""}</div></div>
-          ${n || A.edit ? `<div class="past-images n${Math.min(Math.max(n, 1), 2)}"${B("past-events", `${K}.images`, "imgs")}${maxAttr(2)}>${imgList("past-events", `${K}.images`, ev.images, ev.title)}</div>` : ""}
+        const K = `events.${i}`, cid = `past-${ev.id || `i${i}`}`;
+        return `<section class="past-item${n || A.edit ? "" : " no-images"}"${item("past-events", "events", i)}>${FZ(cid)}
+          <div class="past-text" data-wrap><h2${B("past-events", `${K}.title`, "text", "שם")}${U("title")}>${esc(ev.title)}</h2>
+            <div class="prose"${B("past-events", `${K}.description`, "html")}${U("desc")}>${ev.description || ""}</div></div>
+          ${n || A.edit ? `<div class="past-images n${Math.min(Math.max(n, 1), 2)}" data-wrap${B("past-events", `${K}.images`, "imgs")}${maxAttr(2)}>${imgList("past-events", `${K}.images`, ev.images, ev.title)}</div>` : ""}${FZE(cid)}
         </section>`;
       }).join("")}
       ${A.edit ? `<div class="ed-add-row"><button type="button" class="ed-add-card" data-act="add-past">+ הוספת אירוע עבר</button></div>` : ""}`;
@@ -294,8 +382,11 @@ const pages = {
 
 A.render = async function render() {
   const main = document.getElementById("main");
-  const [site, events, theme] = await Promise.all([load("site"), load("events"), load("theme").catch(() => ({}))]);
+  const [site, events, theme, layout] = await Promise.all([
+    load("site"), load("events"), load("theme").catch(() => ({})), load("layout").catch(() => ({})),
+  ]);
   A.files.theme = theme;
+  A.files.layout = layout;
   applyTheme(theme);
   document.body.classList.remove("dark", "stars", "no-bg");
   document.body.style.removeProperty("--event-bg");
@@ -305,7 +396,9 @@ A.render = async function render() {
   const opts = (await pages[PAGE](main, site, events)) || {};
   fixPaths(main);
   renderFooter(site, opts);
+  A.applyLayout(main);
   if (A.onRender) A.onRender();
+  document.fonts?.ready.then(() => A.fitFree());
 };
 
 (async function init() {

@@ -214,3 +214,36 @@ body.stars main {
 #site-footer .copy { margin: 10px 0 0; font-size: calc(14px * var(--s, 1) * var(--scale, 1)); opacity: .75; }
 
 .load-error { text-align: center; padding: 80px 20px; color: var(--crimson); font-size: calc(20px * var(--s, 1) * var(--scale, 1)); }
+
+/* ----- page backgrounds: drawn at screen size so a photo stays sharp on long pages ----- */
+[style*="--bgfix"] { position: relative; isolation: isolate; clip-path: inset(0); }
+[style*="--bgfix"]::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: var(--bgfix);
+}
+
+/* ----- free layout (positions from content/layout.json) -----
+   .fz = a designed area; .fz-in = its canvas (W × H px); [data-u] = an element in it.
+   On phones (and before an area is designed) the canvas is invisible and everything flows as usual. */
+.fz, .fz-in { display: contents; }
+img[data-u] { object-position: var(--fx, 50%) var(--fy, 50%); }
+[data-u][hidden] { display: none !important; }
+.x-img { width: 100%; border-radius: 6px; }
+.x-text { margin: 1em 0; }
+@media (min-width: 821px) {
+  .fz.on {
+    display: block; position: relative; width: 100%; grid-column: 1 / -1; justify-self: stretch; align-self: start;
+    height: calc(var(--Hc, var(--H)) * var(--fs, 1) * 1px);
+  }
+  .fz.on > .fz-in {
+    display: block; position: absolute; top: 0; left: 50%; width: calc(var(--W) * 1px); height: calc(var(--Hc, var(--H)) * 1px);
+    transform: translateX(-50%) scale(var(--fs, 1)); transform-origin: 50% 0;
+  }
+  .fz.on [data-wrap] { display: contents; }
+  .fz.on [data-u] {
+    position: absolute; left: calc(var(--ux, 0) * 1px); top: calc(var(--uy, var(--H)) * 1px);
+    width: calc(var(--uw, var(--W)) * 1px); max-width: none; margin: 0; z-index: var(--uz, 1);
+  }
+  .fz.on img[data-u] {
+    height: calc(var(--uh, 240) * 1px); min-height: 0; max-height: none; aspect-ratio: auto; object-fit: cover;
+  }
+}

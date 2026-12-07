@@ -2,6 +2,8 @@
    נטען רק אצל מי שנכנס לעריכה (‎?edit בכתובת, או מפתח עריכה ששמור בדפדפן).
    השינויים נשמרים בדפדפן עד ללחיצה על "פרסום", ואז נשלחים ל-GitHub ב-commit אחד. */
 
+import * as LY from "./editor-layout.js";
+
 let A; // window.ASPAMIA from site.js
 
 const BRANCH = "main";
@@ -11,12 +13,13 @@ const REPO = detectRepo();
 const BRAND = ["#8d0f5b", "#c41239"];
 const LABEL = {
   home: "עמוד ראשי", events: "האירועים שלנו", "past-events": "אירועי עבר",
-  "what-is-larp": "מה זה לארפ", site: "הגדרות כלליות", theme: "עיצוב",
+  "what-is-larp": "מה זה לארפ", site: "הגדרות כלליות", theme: "עיצוב", layout: "מיקום וגודל של אלמנטים",
 };
 const BG_LABEL = {
   header: "רקע התפריט העליון", hero: "רקע אזור הלוגו", home_band: "רקע הפס עם הציטוט",
   larp_band: "רקע הכותרת", events_band: "רקע הכותרת", past_page: "רקע העמוד", footer: "רקע החלק התחתון",
-  event: "רקע עמוד האירוע",
+  event: "רקע עמוד האירוע", page_home: "רקע העמוד", page_larp: "רקע העמוד", page_events: "רקע העמוד",
+  home_intro: "רקע אזור הטקסט", home_gallery: "רקע אזור התמונות",
 };
 const PLAIN = (() => {
   const d = document.createElement("div");
@@ -118,16 +121,70 @@ function loadDrafts() {
   return { repo: REPO, files: {} };
 }
 function saveDrafts() { localStorage.setItem(LS.drafts, JSON.stringify(drafts)); updateBar(); }
-function touch(f) {
+// key: changes with the same key in a row (typing, dragging a slider) become one undo step.
+function touch(f, key) {
   const d = drafts.files[f] || (drafts.files[f] = { base: raw[f] ?? null });
   d.data = A.files[f];
   pubState = null;
   saveDrafts();
+  record(key);
+}
+
+/* ---------- undo / redo ---------- */
+
+const hist = { list: [], i: -1, key: null, at: 0, queued: false, pendingKey: undefined };
+const snap = () => JSON.stringify(A.files);
+function startHistory() {
+  if (hist.list.length) return;
+  hist.list = [snap()];
+  hist.i = 0;
+}
+function record(key) {
+  hist.pendingKey = hist.queued && hist.pendingKey !== key ? null : key;
+  if (hist.queued) return;
+  hist.queued = true;
+  queueMicrotask(() => {
+    hist.queued = false;
+    if (!hist.list.length) return;
+    const s = snap(), k = hist.pendingKey;
+    if (s === hist.list[hist.i]) return;
+    hist.list.length = hist.i + 1; // a new change drops the "redo" steps
+    const merge = k && k === hist.key && Date.now() - hist.at < 1500 && hist.i > 0;
+    if (merge) hist.list[hist.i] = s; else { hist.list.push(s); hist.i++; }
+    if (hist.list.length > 80) { hist.list.shift(); hist.i--; }
+    hist.key = k || null;
+    hist.at = Date.now();
+    updateUndo();
+  });
+}
+async function undoRedo(d) {
+  const j = hist.i + d;
+  if (j < 0 || j >= hist.list.length) return toast(d < 0 ? "אין מה לבטל" : "אין מה להחזיר");
+  document.activeElement?.blur?.();
+  hist.i = j;
+  hist.key = null;
+  const data = JSON.parse(hist.list[j]);
+  for (const f of Object.keys(data)) {
+    if (JSON.stringify(A.files[f]) === JSON.stringify(data[f])) continue;
+    A.files[f] = data[f];
+    const dr = drafts.files[f] || (drafts.files[f] = { base: raw[f] ?? null });
+    dr.data = data[f];
+  }
+  pubState = null;
+  saveDrafts();
+  document.getElementById("ed-bgpane")?.remove();
+  updateUndo();
+  await rerender();
+}
+function updateUndo() {
+  const u = document.getElementById("ed-undo"), r = document.getElementById("ed-redo");
+  if (u) u.disabled = hist.i <= 0;
+  if (r) r.disabled = hist.i >= hist.list.length - 1;
 }
 const changedFiles = () =>
   Object.keys(drafts.files).filter(f => norm(drafts.files[f].base ?? "null") !== JSON.stringify(drafts.files[f].data));
 
-const DEFAULTS = { theme: { font_heading: "Assistant", font_body: "Assistant", text_scale: 1, sections: {} } };
+const DEFAULTS = { theme: { font_heading: "Assistant", font_body: "Assistant", text_scale: 1, sections: {} }, layout: {} };
 async function fetchJSON(name) {
   let text = null;
   try { text = await rawFile(`content/${name}.json`); }
@@ -182,11 +239,15 @@ function chooseFile() {
     i.click();
   });
 }
-async function pickImage({ maxW = 1600, keepPng = false } = {}) {
+let lastDims = { w: 1, h: 1 };
+// Images are made smaller before upload so the site stays fast, but kept big enough to look sharp on large screens.
+async function pickImage({ maxW = 2000, keepPng = false, quality = 0.86, bg = false } = {}) {
   const file = await chooseFile();
   if (!file) return null;
   try {
     const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+    if (bg && bmp.width < 1600)
+      toast(`התמונה קטנה (${bmp.width} פיקסלים ברוחב), ולכן ברקע של עמוד שלם היא עלולה להיראות מטושטשת. עדיף תמונה ברוחב 1920 ומעלה.`, "error");
     const scale = Math.min(1, maxW / bmp.width);
     const c = document.createElement("canvas");
     c.width = Math.round(bmp.width * scale);
@@ -195,7 +256,8 @@ async function pickImage({ maxW = 1600, keepPng = false } = {}) {
     const png = keepPng && file.type === "image/png";
     if (!png) { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height); }
     ctx.drawImage(bmp, 0, 0, c.width, c.height);
-    const blob = await new Promise(r => c.toBlob(r, png ? "image/png" : "image/jpeg", 0.82));
+    lastDims = { w: c.width, h: c.height };
+    const blob = await new Promise(r => c.toBlob(r, png ? "image/png" : "image/jpeg", quality));
     const base = file.name.replace(/\.[^.]+$/, "").normalize("NFKD").replace(/[^\w-]+/g, "-")
       .replace(/^-+|-+$/g, "").toLowerCase().slice(0, 40) || "image";
     const path = `/images/${base}-${Date.now().toString(36)}.${png ? "png" : "jpg"}`;
@@ -207,7 +269,7 @@ async function pickImage({ maxW = 1600, keepPng = false } = {}) {
     return null;
   }
 }
-const imgOpts = k => (k === "logo" ? { maxW: 800, keepPng: true } : { maxW: 1600 });
+const imgOpts = k => (k === "logo" ? { maxW: 1000, keepPng: true } : {});
 
 /* ---------- start ---------- */
 
@@ -248,6 +310,10 @@ export async function start(a) {
   buildBar();
   buildToolbar();
   bindEvents();
+  LY.initLayout({
+    A, h, touch, getPath, setPath, rerender, toast, modal, confirmBox, pickImage, imgOpts,
+    lastPick: () => lastDims, editButton: a => openButtonForm(a),
+  });
 }
 
 /* ---------- bar, toasts, dialogs ---------- */
@@ -255,9 +321,12 @@ export async function start(a) {
 function buildBar() {
   const bar = h(`<div id="ed-bar" dir="rtl">
     <strong class="ed-logo">✎ מצב עריכה</strong>
-    <span class="ed-hint">לחצו על טקסט או תמונה כדי לשנות · 🎨 לשינוי רקע</span>
+    <span class="ed-hint">לחצו על טקסט או תמונה כדי לשנות · גררו כדי להזיז · 🎨 לשינוי רקע</span>
     <span id="ed-status"></span>
     <span class="ed-spacer"></span>
+    <button type="button" data-act="undo" id="ed-undo" title="ביטול הפעולה האחרונה (Ctrl+Z)" disabled>↶ בטל</button>
+    <button type="button" data-act="redo" id="ed-redo" title="החזרת הפעולה (Ctrl+Y)" disabled>↷ חזור</button>
+    <button type="button" data-act="bg" id="ed-pagebg" hidden title="תמונה או צבע לרקע של כל העמוד">🎨 רקע העמוד</button>
     <button type="button" data-act="design">🅰 פונטים וגודל</button>
     <button type="button" data-act="settings">⚙ הגדרות</button>
     <button type="button" data-act="discard" id="ed-discard">ביטול השינויים</button>
@@ -280,6 +349,7 @@ function updateBar() {
   if (pubState) { st.textContent = pubState.msg; st.className = pubState.kind || ""; return; }
   st.className = ch.length ? "dirty" : "";
   st.textContent = ch.length ? `שינויים שעוד לא פורסמו: ${ch.map(f => LABEL[f] || f).join(", ")}` : "אין שינויים שלא פורסמו";
+  st.title = st.textContent;
 }
 const setStatus = (msg, kind = "") => { pubState = { msg, kind }; updateBar(); };
 
@@ -380,14 +450,21 @@ function decorate() {
       el.insertAdjacentHTML("beforeend", `<button type="button" class="ed-add-img" data-act="add-img" contenteditable="false">+ הוספת תמונה</button>`);
   });
   $$("[data-item]").forEach(el => el.insertAdjacentHTML("afterbegin", itemBar(el)));
+  // The page background has its own button in the top bar, the same on every page.
+  const pageBg = document.querySelector("main[data-bg]")?.dataset.bg || "";
+  const pb = document.getElementById("ed-pagebg");
+  pb.hidden = !pageBg;
+  pb.dataset.key = pageBg;
   $$("[data-bg]").forEach(el => {
-    if (!el.querySelector(":scope > .ed-bg-btn"))
+    if (el.tagName !== "MAIN" && !el.querySelector(":scope > .ed-bg-btn"))
       el.insertAdjacentHTML("afterbegin", `<button type="button" class="ed-bg-btn" data-act="bg" contenteditable="false">🎨 ${BG_LABEL[el.dataset.bg] || "רקע"}</button>`);
   });
-  closeImgPop();
   hideToolbar();
   renderPanel();
   updateBar();
+  LY.refresh();
+  startHistory();
+  updateUndo();
 }
 
 function itemBar(el) {
@@ -412,6 +489,11 @@ function bindEvents() {
   document.addEventListener("keydown", e => {
     if (e.key === "Enter" && e.target.closest?.("[data-t=text]")) { e.preventDefault(); e.target.blur(); }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); publish(); }
+    const k = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && (k === "z" || k === "y") && !e.target.closest?.("input,select,textarea,.ed-modal-back")) {
+      e.preventDefault();
+      undoRedo(k === "y" || e.shiftKey ? 1 : -1);
+    }
   }, true);
   document.addEventListener("paste", e => {
     const el = e.target.closest?.("[data-t=text],[data-t=html]");
@@ -431,9 +513,6 @@ function bindEvents() {
     if (tb.contains(ae) || ae?.closest?.("[data-t=text],[data-t=html]") || document.querySelector(".ed-modal-back")) return;
     hideToolbar();
   }, 0));
-  document.addEventListener("mousedown", e => {
-    if (imgPop && !imgPop.contains(e.target) && !e.target.closest?.(".ed-img")) closeImgPop();
-  });
   addEventListener("scroll", () => placeToolbar(), { passive: true });
   addEventListener("resize", () => placeToolbar());
 }
@@ -441,7 +520,7 @@ function bindEvents() {
 function sync(el) {
   const { f, k, t } = el.dataset;
   setPath(A.files[f], k, t === "text" ? el.innerText.replace(/\s*\n\s*/g, " ").trim() : cleanHTML(el.innerHTML));
-  touch(f);
+  touch(f, `text:${f}:${k}`);
   placeToolbar();
 }
 
@@ -454,7 +533,7 @@ function onClick(e) {
     return;
   }
   const img = t.closest?.("img.ed-img");
-  if (img) { e.preventDefault(); e.stopPropagation(); openImgPop(img); return; }
+  if (img) { e.preventDefault(); e.stopPropagation(); LY.select(img); return; }
   const btn = t.closest?.("[data-act]");
   if (!btn || btn.closest("#ed-tb")) return;
   e.preventDefault();
@@ -473,9 +552,11 @@ const ACTIONS = {
   discard: () => discard(),
   view: () => { sessionStorage.setItem("aspamia.mode", "view"); location.reload(); },
   logout: () => logout(),
+  undo: () => undoRedo(-1),
+  redo: () => undoRedo(1),
   design: () => openDesign(),
   settings: () => openSettings(),
-  bg: el => openBg(el.closest("[data-bg]").dataset.bg),
+  bg: el => openBg(el.dataset.key || el.closest("[data-bg]").dataset.bg),
   "panel-toggle": el => el.closest("#ed-panel").classList.toggle("collapsed"),
   "add-img": async el => {
     const box = el.closest("[data-t=imgs]");
@@ -502,7 +583,8 @@ const ACTIONS = {
   },
   "item-del": async el => {
     const { f, list, i } = itemCtx(el);
-    if (!await confirmBox(`למחוק את "${esc(list[i].title || "הפריט")}"?<br><small>אפשר להתחרט עד הפרסום בעזרת "ביטול השינויים".</small>`, "מחיקה", true)) return;
+    if (!await confirmBox(`למחוק את "${esc(list[i].title || "הפריט")}"?<br><small>אפשר להתחרט עם ↶ בטל, או עד הפרסום בעזרת "ביטול השינויים".</small>`, "מחיקה", true)) return;
+    if (f === "past-events") { pastIds(); LY.dropArea(`past-${list[i].id}`); }
     list.splice(i, 1);
     touch(f);
     rerender();
@@ -518,7 +600,7 @@ const ACTIONS = {
   },
   "add-past": async () => {
     const p = A.files["past-events"];
-    ensureArr(p, "events").push({ title: "אירוע חדש", images: [], description: "<p>כתבו כאן תיאור קצר.</p>" });
+    ensureArr(p, "events").push({ id: LY.newId(), title: "אירוע חדש", images: [], description: "<p>כתבו כאן תיאור קצר.</p>" });
     touch("past-events");
     await rerender();
     [...document.querySelectorAll("[data-item]")].pop()?.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -529,16 +611,31 @@ const ACTIONS = {
     const evs = A.files.events.events;
     const e = evs[A.eventIndex];
     if (!await confirmBox(`למחוק את האירוע "${esc(e.title)}"?<br><small>אפשר להתחרט עד הפרסום בעזרת "ביטול השינויים".</small>`, "מחיקה", true)) return;
+    LY.dropArea(`ev-${e.slug}`);
     evs.splice(A.eventIndex, 1);
     touch("events");
     location.href = "events.html";
   },
 };
 
+// Past events are linked to their layout by id; items added in Pages CMS get one here.
+function pastIds() {
+  const list = arr(A.files["past-events"]?.events), L = A.files.layout || (A.files.layout = {});
+  let changed = false;
+  list.forEach((ev, i) => {
+    if (ev.id) return;
+    ev.id = LY.newId();
+    changed = true;
+    if (L[`past-i${i}`]) { L[`past-${ev.id}`] = L[`past-i${i}`]; delete L[`past-i${i}`]; touch("layout"); }
+  });
+  if (changed) touch("past-events");
+}
+
 function moveItem(el, d) {
   const { f, list, i } = itemCtx(el);
   const j = i + d;
   if (j < 0 || j >= list.length) return;
+  if (f === "past-events") pastIds();
   [list[i], list[j]] = [list[j], list[i]];
   touch(f);
   rerender();
@@ -582,6 +679,7 @@ function renderPanel() {
       const msg = panel.querySelector("#ed-slug-msg");
       if (!/^[a-z0-9-]+$/.test(v)) { msg.textContent = "רק אותיות אנגליות קטנות, ספרות ומקפים"; msg.className = "ed-small ed-err"; return; }
       if (evs.some((x, i) => x.slug === v && i !== A.eventIndex)) { msg.textContent = "כבר יש אירוע עם הכתובת הזאת"; msg.className = "ed-small ed-err"; return; }
+      LY.renameArea(`ev-${evs[A.eventIndex].slug}`, `ev-${v}`);
       evs[A.eventIndex].slug = v;
       touch("events");
       history.replaceState(null, "", `event.html?e=${encodeURIComponent(v)}`);
@@ -635,7 +733,9 @@ function setStyle(el, patch) {
   if (Object.keys(s).length) setPath(A.files[f], styleKey(el), s); else deletePath(A.files[f], styleKey(el));
   const str = A.styleStr(s, KIND[el.dataset.t]);
   if (str) el.setAttribute("style", str); else el.removeAttribute("style");
-  touch(f);
+  const fz = el.closest(".fz");
+  if (fz) A.applyLayout(fz.parentElement); // the style attribute also holds the element's position
+  touch(f, `style:${f}:${el.dataset.k}`);
   updateTbState();
   placeToolbar();
 }
@@ -668,6 +768,7 @@ function placeToolbar() {
   if (top < top0) top = r.bottom + 8 + hh < innerHeight ? r.bottom + 8 : top0;
   tb.style.top = `${top + scrollY}px`;
   tb.style.left = `${clamp(r.right - w, 8, Math.max(8, innerWidth - w - 8)) + scrollX}px`;
+  LY.redraw();
 }
 
 function onTbClick(e) {
@@ -813,69 +914,6 @@ function cleanHTML(html) {
   return t.innerHTML.replace(/<p>(\s|&nbsp;|<br>)*<\/p>/g, "").trim();
 }
 
-/* ---------- image popover: replace, move, remove, size ---------- */
-
-let imgPop = null;
-function closeImgPop() { imgPop?.remove(); imgPop = null; }
-
-function openImgPop(img) {
-  closeImgPop();
-  const { f, k } = img.dataset;
-  const parts = k.split(".");
-  const last = parts.pop();
-  const parentK = parts.join(".");
-  const inList = /^\d+$/.test(last) && Array.isArray(getPath(A.files[f], parentK));
-  const box = inList ? img.closest("[data-t=imgs]") : null;
-  const optional = img.hasAttribute("data-optional");
-  const sizeKey = inList ? `${box.dataset.k}__style` : `${k}__style`;
-  const st = getPath(A.files[f], sizeKey) || {};
-  const defH = box?.classList.contains("gallery") ? 400 : 340;
-  imgPop = h(`<div id="ed-imgpop" dir="rtl">
-    <button type="button" data-ia="replace" class="ed-primary">🖼 החלפת תמונה</button>
-    ${inList ? `<button type="button" data-ia="prev" title="להזיז ימינה">→</button><button type="button" data-ia="next" title="להזיז שמאלה">←</button>` : ""}
-    ${inList || optional ? `<button type="button" data-ia="remove" class="ed-danger">🗑 הסרה</button>` : ""}
-    <label>${inList ? "גובה התמונות" : "רוחב"}
-      <input type="range" ${inList ? `min="120" max="700" step="10" value="${st.h || defH}" data-size="h"` : `min="10" max="100" step="5" value="${st.w || 100}" data-size="w"`}></label>
-    <button type="button" data-ia="size-reset" class="ed-link">גודל רגיל</button>
-  </div>`);
-  document.body.append(imgPop);
-  const r = img.getBoundingClientRect();
-  imgPop.style.top = `${Math.max(r.top, 60) + scrollY + 8}px`;
-  imgPop.style.left = `${clamp(r.right - imgPop.offsetWidth - 8, 8, innerWidth - imgPop.offsetWidth - 8) + scrollX}px`;
-
-  imgPop.addEventListener("click", async e => {
-    const b = e.target.closest("[data-ia]");
-    if (!b) return;
-    const a = b.dataset.ia;
-    if (a === "replace") {
-      const p = await pickImage(imgOpts(k));
-      if (!p) return;
-      setPath(A.files[f], k, p);
-    } else if (a === "remove") {
-      if (inList) getPath(A.files[f], parentK).splice(+last, 1); else setPath(A.files[f], k, "");
-    } else if (a === "prev" || a === "next") {
-      const list = getPath(A.files[f], parentK), i = +last, j = i + (a === "prev" ? -1 : 1);
-      if (j < 0 || j >= list.length) return;
-      [list[i], list[j]] = [list[j], list[i]];
-    } else if (a === "size-reset") {
-      deletePath(A.files[f], sizeKey);
-    }
-    touch(f);
-    closeImgPop();
-    rerender();
-  });
-  imgPop.addEventListener("input", e => {
-    const s = e.target.dataset.size;
-    if (!s) return;
-    const next = { ...(getPath(A.files[f], sizeKey) || {}), [s]: +e.target.value };
-    setPath(A.files[f], sizeKey, next);
-    touch(f);
-    const target = inList ? box : img;
-    const str = A.styleStr(next, inList ? "imgs" : "img");
-    if (str) target.setAttribute("style", str); else target.removeAttribute("style");
-  });
-}
-
 /* ---------- backgrounds ---------- */
 
 function bgTarget(key) {
@@ -911,7 +949,7 @@ function openBg(key) {
   const b = T.get();
   const pane = h(`<aside id="ed-bgpane" dir="rtl">
     <button type="button" class="ed-x" data-b="close" title="סגירה">✕</button>
-    <h3>${BG_LABEL[key] || "רקע"}</h3>
+    <h3>${key === "event" || key.startsWith("page_") || key === "past_page" ? "רקע העמוד" : BG_LABEL[key] || "רקע"}</h3>
     <div class="ed-seg">${[["", "מקורי"], ["color", "צבע"], ["gradient", "מעבר צבעים"], ["image", "תמונה"]]
       .map(([v, l]) => `<button type="button" data-type="${v}">${l}</button>`).join("")}</div>
     <div class="ed-bg-fields"></div>
@@ -935,7 +973,7 @@ function openBg(key) {
   let timer = 0;
   const apply = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => { T.set(b.type ? { ...b } : null); touch(T.f); rerender(); }, 40);
+    timer = setTimeout(() => { T.set(b.type ? { ...b } : null); touch(T.f, `bg:${key}`); rerender(); }, 40);
   };
   pane.addEventListener("click", async e => {
     const tbtn = e.target.closest("[data-type]");
@@ -951,7 +989,7 @@ function openBg(key) {
     const act = e.target.closest("[data-b]")?.dataset.b;
     if (act === "close") pane.remove();
     if (act === "upload") {
-      const p = await pickImage({ maxW: 1920 });
+      const p = await pickImage({ maxW: 2560, quality: 0.9, bg: true });
       if (!p) return;
       b.image = p;
       draw();

@@ -83,6 +83,7 @@ content:
         list:
           collapsible: { collapsed: true, summary: "{fields.title}" }
         fields:
+          - { name: id, type: string, hidden: true }
           - { name: title, label: שם, type: string, required: true }
           - name: images
             label: תמונות (1-2)
