@@ -273,3 +273,10 @@ body.editing .x-shape { pointer-events: auto; }
 @media (max-width: 820px) { .x-shape { display: none !important; } }
 [style*="line-height"] > :is(p, h2, h3, ul, ol, li) { line-height: inherit; }
 .prose u, .x-text u { text-decoration-thickness: 1px; text-underline-offset: .15em; }
+
+/* elements with a link chosen in the editor */
+body:not(.editing) [data-href] { cursor: pointer; }
+body:not(.editing) img[data-href] { transition: filter .15s, transform .15s; }
+body:not(.editing) img[data-href]:hover { filter: brightness(1.08); }
+[data-href]:focus-visible { outline: 3px solid var(--brand); outline-offset: 3px; }
+.x-shape[data-href] { pointer-events: auto; }

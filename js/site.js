@@ -69,6 +69,10 @@ const isColor = c => /^#[0-9a-f]{3,8}$/i.test(c || "");
 /* ---------- styles ---------- */
 
 // kind: "text" (size/font/color/align), "img" (width %), "imgs" (image height / width in a list)
+const TEXT_SHADOWS = (A.TEXT_SHADOWS = {
+  soft: "0 2px 6px rgba(0,0,0,.45)", strong: "0 3px 12px rgba(0,0,0,.85)",
+  glow: "0 0 12px rgba(255,255,255,.9)", outline: "-1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000",
+});
 const styleStr = (A.styleStr = (s, kind) => {
   if (!s || typeof s !== "object") return "";
   const out = [];
@@ -78,6 +82,7 @@ const styleStr = (A.styleStr = (s, kind) => {
     if (+s.lh) out.push(`line-height:${clamp(+s.lh, 0.8, 3)}`);
     if (s.ps != null && s.ps !== "" && !isNaN(+s.ps)) out.push(`--ps:${clamp(+s.ps, 0, 4)}em`);
     if (+s.ls) out.push(`letter-spacing:${clamp(+s.ls, -0.1, 0.5)}em`);
+    if (TEXT_SHADOWS[s.tsh]) out.push(`text-shadow:${TEXT_SHADOWS[s.tsh]}`);
     if (isColor(s.color)) out.push(`color:${s.color}`);
     if (["right", "center", "left", "justify"].includes(s.align)) out.push(`text-align:${s.align}`);
   } else if (kind === "img") {
@@ -187,8 +192,14 @@ A.applyLayout = function applyLayout(root = document) {
   });
   A.fitFree(root);
 };
+const goodLink = h => typeof h === "string" && /^(https?:|mailto:|tel:|#|[\w-]+\.html([?#].*)?$)/i.test(h.trim());
 A.applyUnit = function applyUnit(u, it, on) {
   for (const p of UNIT_PROPS) u.style.removeProperty(p);
+  // a link on the whole element (a poster that leads to the sign-up page)
+  if (goodLink(it.href)) {
+    u.dataset.href = it.href.trim();
+    if (!A.edit) { u.setAttribute("role", "link"); u.tabIndex = 0; }
+  } else if (u.dataset.href) { delete u.dataset.href; u.removeAttribute("role"); u.removeAttribute("tabindex"); }
   if (on && it.w != null) {
     u.style.setProperty("--ux", Math.round(+it.x || 0));
     u.style.setProperty("--uy", Math.round(+it.y || 0));
@@ -270,6 +281,22 @@ addEventListener("resize", () => {
   }, 80);
 });
 document.addEventListener("load", e => { if (e.target.tagName === "IMG") A.fitFree(); }, true);
+// elements with a link: click (or Enter) opens it
+const followLink = (e, u) => {
+  const h = u.dataset.href;
+  if (/^https?:/i.test(h)) window.open(h, "_blank", "noopener");
+  else if (h.startsWith("#")) document.querySelector(h)?.scrollIntoView({ behavior: "smooth" });
+  else location.href = h;
+};
+document.addEventListener("click", e => {
+  if (A.edit || e.target.closest("a, button")) return;
+  const u = e.target.closest("[data-href]");
+  if (u) followLink(e, u);
+});
+document.addEventListener("keydown", e => {
+  if (A.edit || e.key !== "Enter" || !e.target.matches?.("[data-href]")) return;
+  followLink(e, e.target);
+});
 
 /* ---------- data ---------- */
 

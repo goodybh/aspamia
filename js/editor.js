@@ -242,7 +242,7 @@ function chooseFile(accept = "image/*") {
 }
 let lastDims = { w: 1, h: 1 };
 // Images are made smaller before upload so the site stays fast, but kept big enough to look sharp on large screens.
-async function pickImage({ maxW = 2000, keepPng = false, quality = 0.88, bg = false } = {}) {
+async function pickImage({ maxW = 2000, keepPng = false, quality = 0.88, bg = false, maxBytes } = {}) {
   const file = await chooseFile();
   if (!file) return null;
   try {
@@ -257,7 +257,7 @@ async function pickImage({ maxW = 2000, keepPng = false, quality = 0.88, bg = fa
     const stamp = Date.now().toString(36);
     // A photo that is already a reasonable size is kept exactly as it is: no second compression.
     const ext = { "image/jpeg": "jpg", "image/webp": "webp" }[file.type];
-    if (ext && bmp.width <= maxW && file.size <= (bg ? 4e6 : 1.5e6)) {
+    if (ext && bmp.width <= maxW && file.size <= (maxBytes ?? (bg ? 4e6 : 1.5e6))) {
       lastDims = { w: bmp.width, h: bmp.height };
       const path = `/images/${base}-${stamp}.${ext}`;
       await addPending(path, file);
@@ -335,7 +335,7 @@ export async function start(a) {
   buildToolbar();
   bindEvents();
   LY.initLayout({
-    A, h, touch, getPath, setPath, rerender, toast, modal, confirmBox, pickImage, imgOpts,
+    A, h, touch, getPath, setPath, rerender, toast, modal, confirmBox, pickImage, imgOpts, fixUrl,
     lastPick: () => lastDims, editButton: a => openButtonForm(a),
   });
 }
@@ -352,7 +352,8 @@ function buildBar() {
     <button type="button" data-act="redo" id="ed-redo" title="החזרת הפעולה (Ctrl+Y)" disabled>↷ חזור</button>
     <button type="button" data-act="phone" class="ed-phone-btn" title="איך האתר נראה בטלפון, וסידור מיוחד לטלפון">📱 תצוגת טלפון</button>
     <button type="button" data-act="bg" id="ed-pagebg" hidden title="תמונה או צבע לרקע של כל העמוד">🎨 רקע העמוד</button>
-    <button type="button" data-act="design">🅰 פונטים וגודל</button>
+    <button type="button" data-act="design" title="פונטים, צבעי האתר וגודל הטקסט">🅰 פונטים וצבעים</button>
+    <button type="button" data-act="share" title="איך העמוד נראה כששולחים קישור בוואטסאפ או בפייסבוק">📤 שיתוף</button>
     <button type="button" data-act="settings">⚙ הגדרות</button>
     <button type="button" data-act="discard" id="ed-discard">ביטול השינויים</button>
     <button type="button" data-act="view" title="הצגת האתר כמו שמבקרים רואים אותו">👁 תצוגה רגילה</button>
@@ -522,8 +523,8 @@ function bindEvents() {
       const el = e.target.closest("[data-t=text],[data-t=html]");
       if (el.dataset.t === "text" || e.shiftKey) { e.preventDefault(); newLine(el); }
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); publish(); }
-    const k = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && (e.code === "KeyS" || e.key.toLowerCase() === "s")) { e.preventDefault(); publish(); }
+    const k = { KeyZ: "z", KeyY: "y" }[e.code] || e.key.toLowerCase(); // also with a Hebrew keyboard
     if ((e.ctrlKey || e.metaKey) && (k === "z" || k === "y") && !e.target.closest?.("input,select,textarea,.ed-modal-back")) {
       e.preventDefault();
       undoRedo(k === "y" || e.shiftKey ? 1 : -1);
@@ -604,6 +605,7 @@ const ACTIONS = {
   "phone-done": () => (IN_FRAME ? parent.postMessage({ aspamia: "phone-done" }, location.origin) : closePhone()),
   redo: () => undoRedo(1),
   design: () => openDesign(),
+  share: () => openShare(),
   settings: () => openSettings(),
   bg: el => openBg(el.dataset.key || el.closest("[data-bg]").dataset.bg),
   "panel-toggle": el => el.closest("#ed-panel").classList.toggle("collapsed"),
@@ -772,6 +774,32 @@ function renderPanel() {
 
 let tb, cur = null, savedRange = null;
 
+// The site's colours: theme.json → palette. Offered in every colour picker and as swatches in the text toolbar.
+const palette = () => (Array.isArray(A.files.theme?.palette) ? A.files.theme.palette : [...BRAND, "#ffffff", "#000000"])
+  .filter(c => /^#[0-9a-f]{6}$/i.test(c));
+function refreshPalette() {
+  let dl = document.getElementById("ed-palette");
+  if (!dl) { dl = document.createElement("datalist"); dl.id = "ed-palette"; document.body.append(dl); }
+  dl.innerHTML = palette().map(c => `<option value="${c}"></option>`).join("");
+  const sw = tb?.querySelector(".ed-swatches");
+  if (sw) sw.innerHTML = palette().map(c => `<button type="button" class="ed-sw" data-sw="${c}" style="background:${c}" title="${c}"></button>`).join("")
+    + `<button type="button" class="ed-sw-add" data-c="pal-add" title="הוספת הצבע שנבחר לצבעי האתר">＋</button>`;
+}
+function addToPalette(c) {
+  if (!/^#[0-9a-f]{6}$/i.test(c)) return;
+  const t = A.files.theme;
+  const list = palette();
+  if (list.some(x => x.toLowerCase() === c.toLowerCase())) return toast("הצבע כבר בצבעי האתר");
+  t.palette = [...list, c.toLowerCase()].slice(-16);
+  touch("theme");
+  refreshPalette();
+  toast("הצבע נוסף לצבעי האתר");
+}
+// every colour picker gets the site's colours as suggestions
+document.addEventListener("pointerdown", e => {
+  if (e.target.matches?.("input[type=color]") && !e.target.hasAttribute("list")) e.target.setAttribute("list", "ed-palette");
+}, true);
+
 const fontOptions = () => A.fontNames().map(f => `<option value="${esc(f)}" style="font-family:'${esc(f)}'">${esc(f)}</option>`).join("")
   + `<option value="__upload">⬆ העלאת פונט משלכם…</option>`;
 function buildToolbar() {
@@ -784,9 +812,11 @@ function buildToolbar() {
       <span class="ed-grp"><button type="button" data-c="align-right" title="יישור לימין">ימין</button><button type="button" data-c="align-center" title="מרכוז">מרכז</button><button type="button" data-c="align-left" title="יישור לשמאל">שמאל</button><button type="button" data-c="align-justify" title="יישור לשני הצדדים">⇔</button></span>
       <button type="button" data-c="br" title="ירידת שורה בלי רווח (גם Shift+Enter)">↵ שורה</button>
     </div>
+    <div class="ed-tb-row"><span class="ed-tb-l">צבעי האתר:</span><span class="ed-swatches" title="לחיצה צובעת את הטקסט (או רק את המילים המסומנות)"></span></div>
     <div class="ed-tb-row">
       <label class="ed-tb-l" title="המרחק בין השורות">↕ שורות <select data-c="lh"><option value="">רגיל</option><option value="1">צפוף מאוד</option><option value="1.2">צפוף</option><option value="1.45">קצת צפוף</option><option value="1.9">מרווח</option><option value="2.3">מרווח מאוד</option></select></label>
       <label class="ed-tb-l ed-rich" title="הרווח בין פסקאות (Enter)">¶ פסקאות <select data-c="ps"><option value="">רגיל</option><option value="0">בלי רווח</option><option value="0.4">קטן</option><option value="1.6">גדול</option><option value="2.4">גדול מאוד</option></select></label>
+      <label class="ed-tb-l" title="צל לטקסט – עוזר לקרוא טקסט על תמונה">צל <select data-c="tsh"><option value="">בלי</option><option value="soft">עדין</option><option value="strong">חזק</option><option value="glow">זוהר בהיר</option><option value="outline">קו מתאר</option></select></label>
       <label class="ed-tb-l" title="המרחק בין האותיות">↔ אותיות <select data-c="ls"><option value="">רגיל</option><option value="-0.03">צפוף</option><option value="0.05">קצת מרווח</option><option value="0.12">מרווח</option><option value="0.25">מרווח מאוד</option></select></label>
       <span class="ed-grp ed-rich">
         <button type="button" data-c="bold" title="מודגש (Ctrl+B)"><b>B</b></button><button type="button" data-c="italic" title="נטוי (Ctrl+I)"><i>I</i></button>
@@ -807,6 +837,7 @@ function buildToolbar() {
     <div class="ed-tb-form" hidden></div>
   </div>`);
   document.body.append(tb);
+  refreshPalette();
   tb.addEventListener("mousedown", e => { if (!e.target.closest("select,input,textarea")) e.preventDefault(); });
   // choosing a colour opens a picker and loses the marked words: remember them and mark them again
   tb.addEventListener("pointerdown", e => { if (e.target.dataset.c === "wcolor") saveRange(); });
@@ -826,7 +857,7 @@ function buildToolbar() {
       if (e.type === "change") { const el = cur; uploadFont().then(n => n && setStyle(el, { font: n })); }
       return;
     }
-    if (["lh", "ps", "ls"].includes(c) && e.type === "change") setStyle(cur, { [c]: e.target.value });
+    if (["lh", "ps", "ls", "tsh"].includes(c) && e.type === "change") setStyle(cur, { [c]: e.target.value });
     if (c === "font") setStyle(cur, { font: e.target.value });
     if (e.target.dataset.c === "color") setStyle(cur, { color: e.target.value });
   };
@@ -875,7 +906,7 @@ function updateTbState() {
   tb.querySelector("[data-c=font]").value = s.font || "";
   tb.querySelector("[data-c=color]").value = /^#[0-9a-f]{6}$/i.test(s.color || "") ? s.color : toHex(getComputedStyle(cur).color);
   for (const a of ["right", "center", "left", "justify"]) tb.querySelector(`[data-c=align-${a}]`).classList.toggle("on", s.align === a);
-  for (const k of ["lh", "ps", "ls"]) tb.querySelector(`[data-c=${k}]`).value = s[k] == null ? "" : String(s[k]);
+  for (const k of ["lh", "ps", "ls", "tsh"]) tb.querySelector(`[data-c=${k}]`).value = s[k] == null ? "" : String(s[k]);
 }
 function placeToolbar() {
   if (!cur || !tb || tb.hidden) return;
@@ -890,6 +921,16 @@ function placeToolbar() {
 }
 
 function onTbClick(e) {
+  const sw = e.target.closest("[data-sw]");
+  if (sw && cur) { // marked words in a long text, or else the whole text
+    const s = getSelection();
+    if (cur.dataset.t === "html" && !s.isCollapsed && cur.contains(s.anchorNode)) {
+      document.execCommand("styleWithCSS", false, true);
+      document.execCommand("foreColor", false, sw.dataset.sw);
+      document.execCommand("styleWithCSS", false, false);
+    } else setStyle(cur, { color: sw.dataset.sw });
+    return;
+  }
   const b = e.target.closest("[data-c]");
   if (!b || !cur || b.matches("select,input")) return;
   const c = b.dataset.c;
@@ -904,6 +945,7 @@ function onTbClick(e) {
   else if (c === "ul") document.execCommand("insertUnorderedList");
   else if (c === "ol") document.execCommand("insertOrderedList");
   else if (c === "br") newLine(cur);
+  else if (c === "pal-add") addToPalette(tb.querySelector("[data-c=color]").value);
   else if (c === "wcolor-apply" || c === "mark") {
     if (getSelection().isCollapsed) return toast("קודם סמנו את המילים");
     document.execCommand("styleWithCSS", false, true);
@@ -1159,11 +1201,14 @@ async function openDesign() {
   const mine = () => (t.fonts || []).map((f, i) => `<li><span style="font-family:'${esc(f.name)}'">${esc(f.name)} – אבגדה abc</span>
     <button type="button" class="ed-danger" data-del-font="${i}" title="הסרת הפונט">🗑</button></li>`).join("") || `<li class="ed-small">עדיין לא הועלו פונטים</li>`;
   const ok = await modal({
-    title: "פונטים וגודל טקסט", wide: true,
+    title: "פונטים, צבעים וגודל טקסט", wide: true,
     body: `<div class="ed-form">
       <label>פונט לכותרות <select data-n="font_heading">${opts(t.font_heading)}</select></label>
       <label>פונט לטקסט <select data-n="font_body">${opts(t.font_body)}</select></label>
       <label>גודל הטקסט בכל האתר <span class="ed-range"><input type="range" data-n="text_scale" min="0.85" max="1.3" step="0.05" value="${t.text_scale || 1}"><b class="ed-scale-val"></b></span></label>
+      <div class="ed-myfonts"><b>צבעי האתר</b>
+        <div class="ed-palette-edit"></div>
+        <small class="ed-small">מופיעים בסרגל הטקסט ובכל בחירת צבע. לחיצה על צבע מוחקת אותו.</small></div>
       <div class="ed-myfonts"><b>הפונטים שלכם</b><ul>${mine()}</ul>
         <button type="button" data-up-font>⬆ העלאת פונט (TTF, OTF, WOFF, WOFF2)</button>
         <small class="ed-small">אחרי ההעלאה הפונט מופיע בכל רשימות הפונטים. ודאו שמותר לכם להשתמש בו באתר.</small></div>
@@ -1174,6 +1219,17 @@ async function openDesign() {
     onOpen: m => {
       const show = () => (m.querySelector(".ed-scale-val").textContent = `${Math.round((+t.text_scale || 1) * 100)}%`);
       show();
+      const pal = () => {
+        m.querySelector(".ed-palette-edit").innerHTML = palette().map((c, i) =>
+          `<button type="button" class="ed-sw" data-del-col="${i}" style="background:${c}" title="מחיקת ${c}"></button>`).join("")
+          + `<input type="color" data-new-col value="#8d0f5b" list="ed-palette"><button type="button" data-add-col>＋ הוספה</button>`;
+      };
+      pal();
+      m.addEventListener("click", e => {
+        const d = e.target.closest("[data-del-col]");
+        if (d) { const l = palette(); l.splice(+d.dataset.delCol, 1); t.palette = l; pal(); refreshPalette(); }
+        if (e.target.closest("[data-add-col]")) { const v = m.querySelector("[data-new-col]").value; if (!palette().includes(v)) t.palette = [...palette(), v]; pal(); refreshPalette(); }
+      });
       const refill = () => {
         m.querySelector(".ed-myfonts ul").innerHTML = mine();
         for (const n of ["font_heading", "font_body"]) m.querySelector(`[data-n=${n}]`).innerHTML = opts(t[n]);
@@ -1200,6 +1256,90 @@ async function openDesign() {
   });
   if (ok) touch("theme");
   else { Object.keys(t).forEach(k => delete t[k]); Object.assign(t, JSON.parse(before)); rerender(); }
+  refreshPalette();
+}
+
+/* ---------- share preview (WhatsApp, Facebook) ---------- */
+
+const SHARE_PAGES = ["index", "events", "past-events", "what-is-larp", "event"];
+const SHARE_LABEL = { index: "העמוד הראשי", events: "האירועים שלנו", "past-events": "אירועי עבר", "what-is-larp": "מה זה משחק תפקידים חי", event: "עמוד של אירוע (משותף לכל האירועים)" };
+const pageFile = () => (location.pathname.split("/").pop() || "index.html").replace(/\.html$/, "") || "index";
+const siteBase = () => new URL(".", location.href).href;
+const absShare = p => new URL(String(p).replace(/^\/+/, ""), siteBase()).href;
+// What a page's share preview shows: its own choice, else the page's regular title and description,
+// and for the picture: the page's, else the home page's, else the logo.
+function shareFor(pg, html) {
+  const s = A.files.site?.share || {}, own = s[pg] || {};
+  const pick = re => (html.match(re)?.[1] || "").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n)).replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+  return {
+    title: own.title || pick(/<title>([^<]*)<\/title>/),
+    description: own.description || pick(/<meta name="description" content="([^"]*)"/),
+    image: own.image || s.index?.image || "/images/logo.png",
+  };
+}
+function shareHead(html, pg) {
+  const v = shareFor(pg, html);
+  const a = s => esc(s).replace(/&#39;/g, "'");
+  const block = [
+    `<meta property="og:type" content="website">`,
+    `<meta property="og:site_name" content="${a(A.files.site?.name || "")}">`,
+    `<meta property="og:title" content="${a(v.title)}">`,
+    `<meta property="og:description" content="${a(v.description)}">`,
+    `<meta property="og:image" content="${a(absShare(v.image))}">`,
+    `<meta property="og:url" content="${a(absShare(pg === "index" ? "" : `${pg}.html`))}">`,
+    `<meta name="twitter:card" content="summary_large_image">`,
+  ].join("\n");
+  const clean = html.replace(/^<meta (property="og:|name="twitter:)[^>]*>\r?\n/gm, "");
+  return clean.replace(/(<meta name="description"[^>]*>\r?\n)/, `$1${block}\n`);
+}
+
+async function openShare() {
+  const pg = pageFile();
+  const s = A.files.site;
+  const before = JSON.stringify(s.share || null);
+  s.share ||= {};
+  const own = s.share[pg] ||= {};
+  const defTitle = document.querySelector('meta[property="og:title"]')?.content || document.title;
+  const defDesc = document.querySelector('meta[name="description"]')?.content || "";
+  const card = () => {
+    const img = own.image || s.share.index?.image || "/images/logo.png";
+    return `<div class="ed-share-card"><img src="${esc(A.asset(img))}" alt="">
+      <div><b>${esc(own.title || defTitle)}</b><span>${esc(own.description || defDesc)}</span><small>${esc(new URL(siteBase()).host)}</small></div></div>`;
+  };
+  const ok = await modal({
+    title: `📤 תצוגה בשיתוף: ${SHARE_LABEL[pg] || pg}`, wide: true,
+    body: `<p class="ed-small">כך ייראה קישור לעמוד הזה כששולחים אותו בוואטסאפ, בפייסבוק ובאינסטגרם:</p>
+      <div class="ed-share-prev">${card()}</div>
+      <div class="ed-form">
+        <label>כותרת <input data-n="title" maxlength="90" placeholder="${esc(defTitle)}" value="${esc(own.title || "")}"></label>
+        <label>תיאור קצר <textarea data-n="description" rows="2" maxlength="200" placeholder="${esc(defDesc)}">${esc(own.description || "")}</textarea></label>
+        <div class="ed-row"><button type="button" data-sh="img">🖼 בחירת תמונה</button>${own.image ? `<button type="button" data-sh="noimg">הסרת התמונה</button>` : ""}</div>
+      </div>
+      <p class="ed-small">שדה ריק = הטקסט הרגיל של העמוד. בלי תמונה לעמוד מוצגת התמונה של העמוד הראשי (ואם אין – הלוגו).
+        תמונה מומלצת: לרוחב, בערך 1200×630. ${pg === "event" ? "<br><b>עמודי האירועים חולקים תצוגה אחת.</b>" : ""}<br>
+        אחרי הפרסום וואטסאפ ופייסבוק עשויים להציג את התצוגה הישנה עוד זמן מה, כי הם שומרים אותה אצלם.</p>`,
+    buttons: [{ label: "ביטול", value: false }, { label: "שמירה", value: true, primary: true }],
+    onOpen: m => {
+      const redraw = () => { m.querySelector(".ed-share-prev").innerHTML = card(); };
+      m.addEventListener("input", e => { const n = e.target.dataset.n; if (n) { own[n] = e.target.value.trim(); redraw(); } });
+      m.addEventListener("click", async e => {
+        const b = e.target.closest("[data-sh]");
+        if (!b) return;
+        if (b.dataset.sh === "noimg") { delete own.image; b.remove(); redraw(); return; }
+        const path = await pickImage({ maxW: 1200, quality: 0.82, maxBytes: 3e5 });
+        if (!path) return;
+        if (lastDims.w < 600) toast("התמונה קטנה – בשיתוף היא עלולה להופיע קטנה או מטושטשת. עדיף לפחות 1200 פיקסלים ברוחב.", "error");
+        own.image = path;
+        if (!m.querySelector("[data-sh=noimg]")) b.insertAdjacentHTML("afterend", `<button type="button" data-sh="noimg">הסרת התמונה</button>`);
+        redraw();
+      });
+    },
+  });
+  for (const k of Object.keys(own)) if (!own[k]) delete own[k];
+  if (!Object.keys(own).length) delete s.share[pg];
+  if (!Object.keys(s.share).length) delete s.share;
+  if (!ok) { if (before === "null") delete s.share; else s.share = JSON.parse(before); return; }
+  if (JSON.stringify(s.share || null) !== before) { touch("site"); toast("נשמר. התצוגה בשיתוף תתעדכן אחרי הפרסום."); }
 }
 
 // Upload a font file. It is kept with the site (fonts/) and listed in theme.json.
@@ -1289,6 +1429,13 @@ async function publish() {
     }
     setStatus("מפרסם…");
     for (const f of files) tree.push({ path: `content/${f}.json`, mode: "100644", type: "blob", content: texts[f] });
+    // WhatsApp and Facebook read the preview from the page files themselves (they don't run the site's code)
+    if (files.includes("site")) for (const pg of SHARE_PAGES) {
+      let html;
+      try { html = await rawFile(`${pg}.html`); } catch { continue; }
+      const nh = shareHead(html, pg);
+      if (nh !== html) tree.push({ path: `${pg}.html`, mode: "100644", type: "blob", content: nh });
+    }
     const newTree = await ghSend("/git/trees", { base_tree: commit.tree.sha, tree });
     const newCommit = await ghSend("/git/commits", {
       message: `עדכון מהאתר: ${files.map(f => LABEL[f] || f).join(", ")}`, tree: newTree.sha, parents: [head],

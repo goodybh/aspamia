@@ -197,7 +197,7 @@ function draw() {
   box.classList.toggle("free", free);
   box.classList.toggle("desk", desk());
   box.classList.toggle("crop", mode === "crop");
-  const key = [free, img, isShape(sel), mode, desk(), sel.dataset.u, group.size, alignOpen].join("|");
+  const key = [free, img, isShape(sel), mode, desk(), sel.dataset.u, group.size, alignOpen, !!peekItem(sel).href, clipKind()].join("|");
   if (bar.dataset.key !== key) { bar.dataset.key = key; bar.innerHTML = barHTML(free, img); }
   if (!desk()) { bar.style.left = bar.style.top = ""; return; } // phones: the toolbar sits at the bottom of the screen
   // Below the element (or above it near the bottom of the window), clear of the text toolbar, inside the window.
@@ -250,6 +250,9 @@ function barHTML(free, img) {
     ${img ? `<button type="button" data-b="replace">🖼 החלפה</button><button type="button" data-b="crop">✂ חיתוך</button>` : ""}
     <button type="button" data-b="style" title="${isShape(sel) ? "צבע, דהייה, שוליים מטושטשים, שקיפות וסיבוב" : "רקע, פינות מעוגלות, מסגרת, צל, שקיפות וסיבוב"}">🎨 עיצוב</button>
     <button type="button" data-b="dup" title="שכפול (Ctrl+D)">⧉ שכפול</button>
+    <button type="button" data-b="link" class="${peekItem(sel).href ? "on" : ""}" title="${peekItem(sel).href ? `קישור: ${escH(peekItem(sel).href)}` : "לחיצה על האלמנט תוביל לעמוד או לאתר"}">🔗${phone ? "" : " קישור"}</button>
+    <button type="button" data-b="copy-style" title="העתקת העיצוב (Ctrl+Alt+C)">🖌</button>
+    ${clipKind() ? `<button type="button" data-b="paste-style" title="הדבקת העיצוב שהועתק (Ctrl+Alt+V)">📋 הדבקת עיצוב</button>` : ""}
     ${li && !free ? `<button type="button" data-b="prev" title="להזיז ימינה">→</button><button type="button" data-b="next" title="להזיז שמאלה">←</button>` : ""}
     ${desk() ? `<button type="button" data-b="align" class="${alignOpen ? "on" : ""}" title="יישור בתוך האזור">⫼ יישור</button>` : ""}
     ${free ? `<button type="button" data-b="front" title="להביא קדימה">⬆</button><button type="button" data-b="back" title="לשלוח אחורה">⬇</button>` : ""}
@@ -279,6 +282,9 @@ async function onBarClick(e) {
   const u = sel, a = b.dataset.b;
   if (a === "style") return openBox();
   if (a === "dup") return duplicate(u);
+  if (a === "link") return editLink(u);
+  if (a === "copy-style") return copyStyle(u);
+  if (a === "paste-style") return pasteStyle(u);
   if (a === "align") { alignOpen = !alignOpen; draw(); return; }
   if (a === "ungroup") { group.clear(); markGroup(); draw(); return; }
   if (a === "mup" || a === "mdown") return phoneMove(u, a === "mup" ? -1 : 1);
@@ -551,9 +557,14 @@ function onKey(e) {
   const ae = document.activeElement;
   const typing = ae && (ae.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName));
   if (e.key === "Escape") { if (mode === "crop") { endCrop(); draw(); } else if (!typing) deselect(); return; }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d" && !/^(INPUT|TEXTAREA|SELECT)$/.test(ae?.tagName)) {
+  const field = /^(INPUT|TEXTAREA|SELECT)$/.test(ae?.tagName);
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === "KeyD" && !field) { // e.code: works with a Hebrew keyboard too
     e.preventDefault();
     return duplicate(sel);
+  }
+  if ((e.ctrlKey || e.metaKey) && e.altKey && (e.code === "KeyC" || e.code === "KeyV") && !field) {
+    e.preventDefault();
+    return e.code === "KeyC" ? copyStyle(sel) : pasteStyle(sel);
   }
   if (typing) return;
   if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); return remove(sel); }
@@ -724,6 +735,77 @@ export function dropArea(cid) {
   if (L()[cid]) { delete L()[cid]; save(); }
 }
 export { newId };
+
+/* ---------- a link on a whole element ---------- */
+
+async function editLink(u) {
+  const key = { ...selKey };
+  const it0 = peekItem(u);
+  const pages = [["index.html", "עמוד ראשי"], ["events.html", "האירועים שלנו"], ["past-events.html", "אירועי עבר"], ["what-is-larp.html", "מה זה משחק תפקידים חי"],
+    ...(A.files.events?.events || []).map(e => [`event.html?e=${encodeURIComponent(e.slug)}`, `אירוע: ${e.title}`])];
+  const v = await C.modal({
+    title: "🔗 קישור על האלמנט",
+    body: `<div class="ed-form">
+      <label>לאן לוחצים מגיעים <input data-n="url" dir="ltr" placeholder="https://…  או כתובת מייל" value="${escH(it0.href || "")}"></label>
+      <label>או עמוד באתר <select data-n="page"><option value="">בחירה…</option>${pages.map(([h, l]) =>
+        `<option value="${escH(h)}"${h === it0.href ? " selected" : ""}>${escH(l)}</option>`).join("")}</select></label>
+    </div>
+    <p class="ed-small">קישור לאתר אחר נפתח בלשונית חדשה. במצב עריכה הלחיצה לא מובילה לשום מקום, כדי שאפשר יהיה לערוך.</p>`,
+    buttons: [{ label: "ביטול", value: null }, ...(it0.href ? [{ label: "הסרת הקישור", value: { remove: true }, danger: true }] : []),
+      { label: "שמירה", primary: true, value: m => ({ url: m.querySelector("[data-n=url]").value.trim() }) }],
+    onOpen: m => m.querySelector("[data-n=page]").addEventListener("change", e => { if (e.target.value) m.querySelector("[data-n=url]").value = e.target.value; }),
+  });
+  if (!v) return;
+  const n = document.querySelector(`[data-free="${key.cid}"] [data-u="${key.label}"]`);
+  if (!n) return;
+  stableCid(fzOf(n));
+  const it = itemOf(n);
+  if (v.remove || !v.url) delete it.href;
+  else it.href = C.fixUrl(v.url);
+  A.applyUnit(n, it, isFree(n));
+  save();
+  draw();
+  C.toast(it.href ? "הקישור נשמר. מבקרים שילחצו על האלמנט יגיעו אליו." : "הקישור הוסר");
+}
+
+/* ---------- copy the look of one element to another ---------- */
+
+const CLIP = "aspamia.styleclip";
+const kindOf = u => (isShape(u) ? "shape" : u.tagName === "IMG" ? "img" : "text");
+function clipKind() { try { return JSON.parse(localStorage.getItem(CLIP))?.kind || ""; } catch { return ""; } }
+function copyStyle(u) {
+  const it = peekItem(u), kind = kindOf(u);
+  const clip = { kind, box: it.box ? JSON.parse(JSON.stringify(it.box)) : null };
+  if (kind === "text" && u.dataset.f && u.dataset.k) clip.text = C.getPath(A.files[u.dataset.f], `${u.dataset.k}__style`) || null;
+  localStorage.setItem(CLIP, JSON.stringify(clip));
+  draw();
+  C.toast("העיצוב הועתק. בחרו אלמנט אחר ← 📋 הדבקת עיצוב");
+}
+async function pasteStyle(u) {
+  let clip;
+  try { clip = JSON.parse(localStorage.getItem(CLIP)); } catch {}
+  if (!clip) return;
+  const kind = kindOf(u), key = { ...selKey };
+  stableCid(fzOf(u));
+  const it = itemOf(u);
+  // shapes and other elements have different looks: only what fits is taken
+  if ((clip.kind === "shape") === (kind === "shape")) { if (clip.box) it.box = JSON.parse(JSON.stringify(clip.box)); else delete it.box; }
+  else if (clip.box?.op != null) (it.box ||= {}).op = clip.box.op;
+  if (kind === "text" && clip.kind === "text" && u.dataset.f && u.dataset.k) {
+    const f = u.dataset.f, k = `${u.dataset.k}__style`;
+    const keep = C.getPath(A.files[f], k) || {};
+    const s = { ...(clip.text || {}) };
+    if (keep.w) s.w = keep.w;
+    if (Object.keys(s).length) C.setPath(A.files[f], k, s);
+    else if (C.getPath(A.files[f], k)) C.setPath(A.files[f], k, undefined);
+    C.touch(f);
+  }
+  save();
+  await C.rerender();
+  const n = document.querySelector(`[data-free="${key.cid}"] [data-u="${key.label}"]`);
+  if (n) select(n);
+  C.toast("העיצוב הודבק");
+}
 
 /* ---------- turning (rotation) ---------- */
 
