@@ -1,1 +1,22 @@
-{}
+{
+  "home-band": {
+    "items": {
+      "source": {
+        "hide": true
+      }
+    }
+  },
+  "home-hero": {
+    "items": {
+      "logo": {
+        "x": 370,
+        "y": 0,
+        "w": 460,
+        "h": 293
+      }
+    },
+    "free": true,
+    "W": 1200,
+    "H": 253
+  }
+}
