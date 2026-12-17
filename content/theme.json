@@ -3,17 +3,23 @@
   "font_body": "Assistant",
   "text_scale": 1,
   "sections": {
+    "past_page": {
+      "type": "image",
+      "dim": 0.45,
+      "image": "/images/untitled-design-mxrbz0zi.jpg"
+    },
     "page_larp": {
       "type": "gradient",
       "dim": 0.45,
       "c1": "#000000",
       "c2": "#c41239",
       "text": "light"
-    },
-    "past_page": {
-      "type": "image",
-      "dim": 0.45,
-      "image": "/images/untitled-design-mxrbz0zi.jpg"
     }
-  }
+  },
+  "fonts": [
+    {
+      "name": "AsfamiaOriginal Regular (1)",
+      "src": "/fonts/asfamiaoriginal-regular-1-mxrxkvfz.woff"
+    }
+  ]
 }
