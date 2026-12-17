@@ -230,11 +230,11 @@ async function addPending(path, blob) {
   try { await idb("readwrite", s => s.put(im)); } catch {}
 }
 
-function chooseFile() {
+function chooseFile(accept = "image/*") {
   return new Promise(res => {
     const i = document.createElement("input");
     i.type = "file";
-    i.accept = "image/*";
+    i.accept = accept;
     i.onchange = () => res(i.files[0] || null);
     i.addEventListener("cancel", () => res(null));
     i.click();
@@ -242,26 +242,29 @@ function chooseFile() {
 }
 let lastDims = { w: 1, h: 1 };
 // Images are made smaller before upload so the site stays fast, but kept big enough to look sharp on large screens.
-async function pickImage({ maxW = 2000, keepPng = false, quality = 0.86, bg = false } = {}) {
+async function pickImage({ maxW = 2000, keepPng = false, quality = 0.88, bg = false } = {}) {
   const file = await chooseFile();
   if (!file) return null;
   try {
     const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
     if (bg && bmp.width < 1600)
       toast(`התמונה קטנה (${bmp.width} פיקסלים ברוחב), ולכן ברקע של עמוד שלם היא עלולה להיראות מטושטשת. עדיף תמונה ברוחב 1920 ומעלה.`, "error");
-    const scale = Math.min(1, maxW / bmp.width);
-    const c = document.createElement("canvas");
-    c.width = Math.round(bmp.width * scale);
-    c.height = Math.round(bmp.height * scale);
-    const ctx = c.getContext("2d");
-    const png = keepPng && file.type === "image/png";
-    if (!png) { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height); }
-    ctx.drawImage(bmp, 0, 0, c.width, c.height);
-    lastDims = { w: c.width, h: c.height };
-    const blob = await new Promise(r => c.toBlob(r, png ? "image/png" : "image/jpeg", quality));
     const base = file.name.replace(/\.[^.]+$/, "").normalize("NFKD").replace(/[^\w-]+/g, "-")
       .replace(/^-+|-+$/g, "").toLowerCase().slice(0, 40) || "image";
-    const path = `/images/${base}-${Date.now().toString(36)}.${png ? "png" : "jpg"}`;
+    const stamp = Date.now().toString(36);
+    // A photo that is already a reasonable size is kept exactly as it is: no second compression.
+    const ext = { "image/jpeg": "jpg", "image/webp": "webp" }[file.type];
+    if (ext && bmp.width <= maxW && file.size <= (bg ? 4e6 : 1.5e6)) {
+      lastDims = { w: bmp.width, h: bmp.height };
+      const path = `/images/${base}-${stamp}.${ext}`;
+      await addPending(path, file);
+      return path;
+    }
+    const png = keepPng && file.type === "image/png";
+    const c = shrink(bmp, Math.min(1, maxW / bmp.width), png);
+    lastDims = { w: c.width, h: c.height };
+    const blob = await new Promise(r => c.toBlob(r, png ? "image/png" : "image/jpeg", quality));
+    const path = `/images/${base}-${stamp}.${png ? "png" : "jpg"}`;
     await addPending(path, blob);
     return path;
   } catch (err) {
@@ -269,6 +272,23 @@ async function pickImage({ maxW = 2000, keepPng = false, quality = 0.86, bg = fa
     toast("לא הצלחנו לקרוא את הקובץ. נסו תמונה בפורמט JPG או PNG.", "error");
     return null;
   }
+}
+// Make an image smaller in steps of half, with the best smoothing: one big jump makes it blurry and jagged.
+function shrink(src, scale, transparent) {
+  let w = src.width, h = src.height, cur = src;
+  const W = Math.round(w * scale), H = Math.round(h * scale);
+  const draw = (img, nw, nh) => {
+    const c = document.createElement("canvas");
+    c.width = nw; c.height = nh;
+    const ctx = c.getContext("2d");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    if (!transparent) { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, nw, nh); }
+    ctx.drawImage(img, 0, 0, nw, nh);
+    return c;
+  };
+  while (w / 2 >= W * 1.2) { w = Math.round(w / 2); h = Math.round(h / 2); cur = draw(cur, w, h); }
+  return draw(cur, W, H);
 }
 const imgOpts = k => (k === "logo" ? { maxW: 1000, keepPng: true } : {});
 
@@ -488,12 +508,17 @@ function itemBar(el) {
 /* ---------- events ---------- */
 
 function bindEvents() {
+  document.execCommand("defaultParagraphSeparator", false, "p"); // Enter in a long text makes a new paragraph
   document.addEventListener("input", e => {
     const el = e.target.closest?.("[data-t=text],[data-t=html]");
     if (el && el.isContentEditable) sync(el);
   });
   document.addEventListener("keydown", e => {
-    if (e.key === "Enter" && e.target.closest?.("[data-t=text]")) { e.preventDefault(); e.target.blur(); }
+    if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && e.target.closest?.("[data-t=text],[data-t=html]")) {
+      // a plain text: Enter goes down a line. A long text: Enter starts a paragraph, Shift+Enter goes down a line with no gap.
+      const el = e.target.closest("[data-t=text],[data-t=html]");
+      if (el.dataset.t === "text" || e.shiftKey) { e.preventDefault(); newLine(el); }
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); publish(); }
     const k = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && (k === "z" || k === "y") && !e.target.closest?.("input,select,textarea,.ed-modal-back")) {
@@ -506,7 +531,10 @@ function bindEvents() {
     if (!el) return;
     e.preventDefault(); // paste as plain text, so text copied from Word/Facebook doesn't bring its formatting
     const text = e.clipboardData.getData("text/plain");
-    document.execCommand("insertText", false, el.dataset.t === "text" ? text.replace(/\s*\n\s*/g, " ") : text);
+    if (el.dataset.t === "html" && /\n/.test(text)) { // keep the paragraphs and lines of the pasted text
+      const html = text.replace(/\r/g, "").split(/\n{2,}/).map(par => `<p>${esc(par).replace(/\n/g, "<br>")}</p>`).join("");
+      document.execCommand("insertHTML", false, html);
+    } else document.execCommand("insertText", false, text.replace(/\r/g, ""));
   }, true);
   document.addEventListener("click", onClick, true);
   document.addEventListener("focusin", e => {
@@ -525,9 +553,19 @@ function bindEvents() {
 
 function sync(el) {
   const { f, k, t } = el.dataset;
-  setPath(A.files[f], k, t === "text" ? el.innerText.replace(/\s*\n\s*/g, " ").trim() : cleanHTML(el.innerHTML));
+  setPath(A.files[f], k, t === "text" ? plainText(el) : cleanHTML(el.innerHTML));
   touch(f, `text:${f}:${k}`);
   placeToolbar();
+}
+
+// A plain text keeps its line breaks.
+function plainText(el) {
+  return el.innerText.replace(/\r/g, "").replace(/[ \t]*\n[ \t]*/g, "\n").replace(/\n{3,}/g, "\n\n").replace(/^\s+|\s+$/g, "");
+}
+// Down one line, with no empty line in between.
+function newLine(el) {
+  if (el.dataset.t === "html") return document.execCommand("insertLineBreak") || document.execCommand("insertHTML", false, "<br>");
+  if (!document.execCommand("insertLineBreak")) document.execCommand("insertText", false, "\n");
 }
 
 function onClick(e) {
@@ -731,30 +769,62 @@ function renderPanel() {
 
 let tb, cur = null, savedRange = null;
 
+const fontOptions = () => A.fontNames().map(f => `<option value="${esc(f)}" style="font-family:'${esc(f)}'">${esc(f)}</option>`).join("")
+  + `<option value="__upload">⬆ העלאת פונט משלכם…</option>`;
 function buildToolbar() {
-  const fonts = Object.keys(A.FONTS).map(f => `<option value="${f}" style="font-family:'${f}'">${f}</option>`).join("");
+  const fonts = fontOptions();
   tb = h(`<div id="ed-tb" dir="rtl" hidden>
     <div class="ed-tb-row">
       <span class="ed-grp"><button type="button" data-c="smaller" title="הקטנת הטקסט">A−</button><span class="ed-size">100%</span><button type="button" data-c="bigger" title="הגדלת הטקסט">A+</button></span>
       <select data-c="font" title="פונט"><option value="">פונט רגיל</option>${fonts}</select>
       <span class="ed-grp"><input type="color" data-c="color" title="צבע הטקסט"><button type="button" data-c="color-reset" title="צבע רגיל">↺</button></span>
-      <span class="ed-grp"><button type="button" data-c="align-right" title="יישור לימין">ימין</button><button type="button" data-c="align-center" title="מרכוז">מרכז</button><button type="button" data-c="align-left" title="יישור לשמאל">שמאל</button></span>
+      <span class="ed-grp"><button type="button" data-c="align-right" title="יישור לימין">ימין</button><button type="button" data-c="align-center" title="מרכוז">מרכז</button><button type="button" data-c="align-left" title="יישור לשמאל">שמאל</button><button type="button" data-c="align-justify" title="יישור לשני הצדדים">⇔</button></span>
+      <button type="button" data-c="br" title="ירידת שורה בלי רווח (גם Shift+Enter)">↵ שורה</button>
+    </div>
+    <div class="ed-tb-row">
+      <label class="ed-tb-l" title="המרחק בין השורות">↕ שורות <select data-c="lh"><option value="">רגיל</option><option value="1">צפוף מאוד</option><option value="1.2">צפוף</option><option value="1.45">קצת צפוף</option><option value="1.9">מרווח</option><option value="2.3">מרווח מאוד</option></select></label>
+      <label class="ed-tb-l ed-rich" title="הרווח בין פסקאות (Enter)">¶ פסקאות <select data-c="ps"><option value="">רגיל</option><option value="0">בלי רווח</option><option value="0.4">קטן</option><option value="1.6">גדול</option><option value="2.4">גדול מאוד</option></select></label>
+      <label class="ed-tb-l" title="המרחק בין האותיות">↔ אותיות <select data-c="ls"><option value="">רגיל</option><option value="-0.03">צפוף</option><option value="0.05">קצת מרווח</option><option value="0.12">מרווח</option><option value="0.25">מרווח מאוד</option></select></label>
       <span class="ed-grp ed-rich">
-        <button type="button" data-c="bold" title="מודגש"><b>B</b></button><button type="button" data-c="italic" title="נטוי"><i>I</i></button>
-        <button type="button" data-c="h3" title="כותרת ביניים">כותרת</button><button type="button" data-c="p" title="טקסט רגיל">טקסט</button>
-        <button type="button" data-c="ul" title="רשימה">• רשימה</button>
-        <button type="button" data-c="link">🔗 קישור</button>
-        <button type="button" data-c="button" class="ed-accent">＋ כפתור</button>
+        <button type="button" data-c="bold" title="מודגש (Ctrl+B)"><b>B</b></button><button type="button" data-c="italic" title="נטוי (Ctrl+I)"><i>I</i></button>
+        <button type="button" data-c="underline" title="קו תחתון (Ctrl+U)"><u>U</u></button><button type="button" data-c="strikeThrough" title="קו חוצה"><s>S</s></button>
+        <span class="ed-grp" title="צבע למילים המסומנות"><input type="color" data-c="wcolor" value="#8d0f5b"><button type="button" data-c="wcolor-apply">צבע למילים</button></span>
+        <button type="button" data-c="mark" title="הדגשה בצבע רקע למילים המסומנות">🖍</button>
+        <button type="button" data-c="clear" title="ניקוי העיצוב מהמילים המסומנות">✕ עיצוב</button>
       </span>
+    </div>
+    <div class="ed-tb-row ed-rich">
+      <span class="ed-grp">
+        <button type="button" data-c="h2" title="כותרת גדולה">כותרת</button><button type="button" data-c="h3" title="כותרת ביניים">כותרת קטנה</button><button type="button" data-c="p" title="טקסט רגיל">טקסט</button>
+        <button type="button" data-c="ul" title="רשימה עם נקודות">• רשימה</button><button type="button" data-c="ol" title="רשימה ממוספרת">1. רשימה</button>
+      </span>
+      <button type="button" data-c="link">🔗 קישור</button>
+      <button type="button" data-c="button" class="ed-accent">＋ כפתור</button>
     </div>
     <div class="ed-tb-form" hidden></div>
   </div>`);
   document.body.append(tb);
   tb.addEventListener("mousedown", e => { if (!e.target.closest("select,input,textarea")) e.preventDefault(); });
+  // choosing a colour opens a picker and loses the marked words: remember them and mark them again
+  tb.addEventListener("pointerdown", e => { if (e.target.dataset.c === "wcolor") saveRange(); });
+  tb.addEventListener("change", e => {
+    if (e.target.dataset.c !== "wcolor" || !savedRange) return;
+    restoreRange();
+    document.execCommand("styleWithCSS", false, true);
+    document.execCommand("foreColor", false, e.target.value);
+    document.execCommand("styleWithCSS", false, false);
+  });
   tb.addEventListener("click", onTbClick);
   const onIn = e => {
     if (!cur) return;
-    if (e.target.dataset.c === "font") setStyle(cur, { font: e.target.value });
+    const c = e.target.dataset.c;
+    if (c === "font" && e.target.value === "__upload") {
+      e.target.value = curStyle(cur).font || "";
+      if (e.type === "change") { const el = cur; uploadFont().then(n => n && setStyle(el, { font: n })); }
+      return;
+    }
+    if (["lh", "ps", "ls"].includes(c) && e.type === "change") setStyle(cur, { [c]: e.target.value });
+    if (c === "font") setStyle(cur, { font: e.target.value });
     if (e.target.dataset.c === "color") setStyle(cur, { color: e.target.value });
   };
   tb.addEventListener("input", onIn);
@@ -782,7 +852,9 @@ function setStyle(el, patch) {
 function showToolbar(el) {
   cur = el;
   tb.hidden = false;
-  tb.querySelector(".ed-rich").hidden = el.dataset.t !== "html";
+  tb.querySelectorAll(".ed-rich").forEach(x => (x.hidden = el.dataset.t !== "html"));
+  const fs = tb.querySelector("[data-c=font]");
+  if (fs.options.length !== A.fontNames().length + 2) fs.innerHTML = `<option value="">פונט רגיל</option>${fontOptions()}`;
   const form = tb.querySelector(".ed-tb-form");
   form.hidden = true;
   form.innerHTML = "";
@@ -799,7 +871,8 @@ function updateTbState() {
   tb.querySelector(".ed-size").title = phoneText() ? "גודל הטקסט בטלפונים בלבד" : "";
   tb.querySelector("[data-c=font]").value = s.font || "";
   tb.querySelector("[data-c=color]").value = /^#[0-9a-f]{6}$/i.test(s.color || "") ? s.color : toHex(getComputedStyle(cur).color);
-  for (const a of ["right", "center", "left"]) tb.querySelector(`[data-c=align-${a}]`).classList.toggle("on", s.align === a);
+  for (const a of ["right", "center", "left", "justify"]) tb.querySelector(`[data-c=align-${a}]`).classList.toggle("on", s.align === a);
+  for (const k of ["lh", "ps", "ls"]) tb.querySelector(`[data-c=${k}]`).value = s[k] == null ? "" : String(s[k]);
 }
 function placeToolbar() {
   if (!cur || !tb || tb.hidden) return;
@@ -823,9 +896,21 @@ function onTbClick(e) {
     setStyle(cur, { s: Math.round(clamp((+s.s || 1) + (c === "bigger" ? 0.1 : -0.1), 0.5, 4) * 10) / 10 });
   else if (c === "color-reset") setStyle(cur, { color: "" });
   else if (c.startsWith("align-")) { const v = c.slice(6); setStyle(cur, { align: s.align === v ? "" : v }); }
-  else if (c === "bold" || c === "italic") document.execCommand(c);
-  else if (c === "h3" || c === "p") document.execCommand("formatBlock", false, c);
+  else if (["bold", "italic", "underline", "strikeThrough"].includes(c)) document.execCommand(c);
+  else if (c === "h2" || c === "h3" || c === "p") document.execCommand("formatBlock", false, c);
   else if (c === "ul") document.execCommand("insertUnorderedList");
+  else if (c === "ol") document.execCommand("insertOrderedList");
+  else if (c === "br") newLine(cur);
+  else if (c === "wcolor-apply" || c === "mark") {
+    if (getSelection().isCollapsed) return toast("קודם סמנו את המילים");
+    document.execCommand("styleWithCSS", false, true);
+    if (c === "mark") document.execCommand("hiliteColor", false, "#fff3a3");
+    else document.execCommand("foreColor", false, tb.querySelector("[data-c=wcolor]").value);
+    document.execCommand("styleWithCSS", false, false);
+  } else if (c === "clear") {
+    if (getSelection().isCollapsed) return toast("קודם סמנו את המילים");
+    document.execCommand("removeFormat");
+  }
   else if (c === "link") openLinkForm();
   else if (c === "button") openButtonForm();
 }
@@ -928,8 +1013,18 @@ function openButtonForm(existing) {
 }
 
 // Keep only simple, safe formatting from the editable text.
-const KEEP = new Set(["P", "BR", "STRONG", "EM", "H2", "H3", "A", "UL", "OL", "LI"]);
-const RENAME = { B: "STRONG", I: "EM", DIV: "P", H1: "H2", H4: "H3", H5: "H3", H6: "H3" };
+const KEEP = new Set(["P", "BR", "STRONG", "EM", "U", "S", "SPAN", "H2", "H3", "A", "UL", "OL", "LI"]);
+const RENAME = { B: "STRONG", I: "EM", DIV: "P", H1: "H2", H4: "H3", H5: "H3", H6: "H3", STRIKE: "S", DEL: "S", INS: "U", FONT: "SPAN" };
+// the only looks kept inside a long text (besides tags): colour and highlight of some words
+const spanStyle = el => {
+  const out = [];
+  const c = el.style?.color || (el.tagName === "FONT" ? el.getAttribute("color") : "");
+  const bg = el.style?.backgroundColor;
+  if (c) out.push(`color:${c}`);
+  if (bg && !/transparent|rgba\(0, 0, 0, 0\)/.test(bg)) out.push(`background-color:${bg}`);
+  if (/underline/.test(el.style?.textDecoration || el.style?.textDecorationLine || "")) out.push("text-decoration:underline");
+  return out.join(";");
+};
 const BTN_CLASSES = new Set(["button", "dark", "light", "small", "large"]);
 function cleanHTML(html) {
   const t = document.createElement("template");
@@ -940,7 +1035,8 @@ function cleanHTML(html) {
       if (ch.nodeType !== 1) { ch.remove(); continue; }
       walk(ch);
       const tag = RENAME[ch.tagName] || ch.tagName;
-      if (!KEEP.has(tag)) { ch.replaceWith(...ch.childNodes); continue; }
+      const st = ["SPAN", "U", "S", "STRONG", "EM"].includes(tag) ? spanStyle(ch) : "";
+      if (!KEEP.has(tag) || (tag === "SPAN" && !st)) { ch.replaceWith(...ch.childNodes); continue; }
       let el = ch;
       if (tag !== ch.tagName) { el = document.createElement(tag); el.append(...ch.childNodes); ch.replaceWith(el); }
       const href = el.tagName === "A" ? el.getAttribute("href") : null;
@@ -951,6 +1047,7 @@ function cleanHTML(html) {
         else { el.replaceWith(...el.childNodes); continue; }
         if (cls.includes("button")) el.setAttribute("class", cls.join(" "));
       }
+      if (st) el.setAttribute("style", st);
     }
   };
   walk(t.content);
@@ -1032,7 +1129,7 @@ function openBg(key) {
     const act = e.target.closest("[data-b]")?.dataset.b;
     if (act === "close") pane.remove();
     if (act === "upload") {
-      const p = await pickImage({ maxW: 2560, quality: 0.9, bg: true });
+      const p = await pickImage({ maxW: 3840, quality: 0.92, bg: true });
       if (!p) return;
       b.image = p;
       draw();
@@ -1054,14 +1151,19 @@ function openBg(key) {
 async function openDesign() {
   const t = A.files.theme;
   const before = JSON.stringify(t);
-  const opts = sel => Object.keys(A.FONTS).map(f =>
-    `<option value="${f}"${f === (sel || "Assistant") ? " selected" : ""} style="font-family:'${f}'">${f}${f === "Assistant" ? " (המקורי)" : ""}</option>`).join("");
+  const opts = sel => A.fontNames().map(f =>
+    `<option value="${esc(f)}"${f === (sel || "Assistant") ? " selected" : ""} style="font-family:'${esc(f)}'">${esc(f)}${f === "Assistant" ? " (המקורי)" : ""}</option>`).join("");
+  const mine = () => (t.fonts || []).map((f, i) => `<li><span style="font-family:'${esc(f.name)}'">${esc(f.name)} – אבגדה abc</span>
+    <button type="button" class="ed-danger" data-del-font="${i}" title="הסרת הפונט">🗑</button></li>`).join("") || `<li class="ed-small">עדיין לא הועלו פונטים</li>`;
   const ok = await modal({
     title: "פונטים וגודל טקסט", wide: true,
     body: `<div class="ed-form">
       <label>פונט לכותרות <select data-n="font_heading">${opts(t.font_heading)}</select></label>
       <label>פונט לטקסט <select data-n="font_body">${opts(t.font_body)}</select></label>
       <label>גודל הטקסט בכל האתר <span class="ed-range"><input type="range" data-n="text_scale" min="0.85" max="1.3" step="0.05" value="${t.text_scale || 1}"><b class="ed-scale-val"></b></span></label>
+      <div class="ed-myfonts"><b>הפונטים שלכם</b><ul>${mine()}</ul>
+        <button type="button" data-up-font>⬆ העלאת פונט (TTF, OTF, WOFF, WOFF2)</button>
+        <small class="ed-small">אחרי ההעלאה הפונט מופיע בכל רשימות הפונטים. ודאו שמותר לכם להשתמש בו באתר.</small></div>
     </div>
     <p class="ed-small">השינויים מוצגים מאחורי החלון בזמן אמת.<br>
       לטקסט מסוים (גודל, צבע, פונט): לחצו עליו בעמוד. לרקע של אזור: הכפתור 🎨 רקע בפינה שלו.</p>`,
@@ -1069,6 +1171,21 @@ async function openDesign() {
     onOpen: m => {
       const show = () => (m.querySelector(".ed-scale-val").textContent = `${Math.round((+t.text_scale || 1) * 100)}%`);
       show();
+      const refill = () => {
+        m.querySelector(".ed-myfonts ul").innerHTML = mine();
+        for (const n of ["font_heading", "font_body"]) m.querySelector(`[data-n=${n}]`).innerHTML = opts(t[n]);
+      };
+      m.addEventListener("click", async e => {
+        if (e.target.closest("[data-up-font]")) { if (await uploadFont()) refill(); }
+        const d = e.target.closest("[data-del-font]");
+        if (d) {
+          const [f] = t.fonts.splice(+d.dataset.delFont, 1);
+          if (!t.fonts.length) delete t.fonts;
+          for (const n of ["font_heading", "font_body"]) if (t[n] === f.name) delete t[n];
+          refill();
+          rerender();
+        }
+      });
       m.addEventListener("input", e => {
         const n = e.target.dataset.n;
         if (!n) return;
@@ -1080,6 +1197,36 @@ async function openDesign() {
   });
   if (ok) touch("theme");
   else { Object.keys(t).forEach(k => delete t[k]); Object.assign(t, JSON.parse(before)); rerender(); }
+}
+
+// Upload a font file. It is kept with the site (fonts/) and listed in theme.json.
+async function uploadFont() {
+  const file = await chooseFile(".ttf,.otf,.woff,.woff2,font/*");
+  if (!file) return null;
+  const ext = (file.name.match(/\.(ttf|otf|woff2?)$/i)?.[1] || "").toLowerCase();
+  if (!ext) { toast("זה לא קובץ פונט. צריך קובץ TTF, OTF, WOFF או WOFF2.", "error"); return null; }
+  if (file.size > 3e6) { toast("קובץ הפונט גדול מדי (יותר מ-3MB). נסו גרסת WOFF2 שלו.", "error"); return null; }
+  try { // check that the browser can read it
+    const ff = new FontFace("__check", await file.arrayBuffer());
+    await ff.load();
+  } catch { toast("לא הצלחנו לקרוא את קובץ הפונט.", "error"); return null; }
+  const def = file.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim();
+  const name = await modal({
+    title: "שם לפונט",
+    body: `<div class="ed-form"><label>השם שיופיע ברשימת הפונטים<input data-n="name" value="${esc(def)}"></label></div>`,
+    buttons: [{ label: "ביטול", value: null }, { label: "הוספה", primary: true, value: m => m.querySelector("[data-n=name]").value.trim() }],
+  });
+  if (!name) return null;
+  const t = A.files.theme;
+  if (A.FONTS[name] || (t.fonts || []).some(f => f.name === name)) { toast("כבר יש פונט בשם הזה. בחרו שם אחר.", "error"); return null; }
+  const base = name.normalize("NFKD").replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase().slice(0, 30) || "font";
+  const path = `/fonts/${base}-${Date.now().toString(36)}.${ext}`;
+  await addPending(path, file);
+  (t.fonts ||= []).push({ name, src: path });
+  touch("theme");
+  A.loadFont(name);
+  toast(`הפונט "${name}" נוסף. הוא יעלה לאתר יחד עם הפרסום הבא.`);
+  return name;
 }
 
 async function openSettings() {

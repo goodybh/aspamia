@@ -23,8 +23,21 @@ const FONTS = (A.FONTS = {
   "Noto Serif Hebrew": "wght@400;700", "Bellefair": "", "Miriam Libre": "wght@400;700",
   "Amatic SC": "wght@400;700", "Karantina": "wght@300;400;700",
 });
+// Fonts uploaded in the editor: theme.json → fonts: [{name, src}]
+const customFont = name => (Array.isArray(A.files.theme?.fonts) ? A.files.theme.fonts : []).find(f => f && f.name === name && f.src);
+const isFont = (A.isFont = name => name in FONTS || !!customFont(name));
+A.fontNames = () => [...Object.keys(FONTS), ...(A.files.theme?.fonts || []).filter(f => f?.name && f.src).map(f => f.name)];
 const loadedFonts = new Set(["Assistant"]);
 const loadFont = (A.loadFont = name => {
+  const cf = customFont(name);
+  if (cf) {
+    const key = `${name}|${cf.src}`;
+    if (loadedFonts.has(key)) return;
+    loadedFonts.add(key);
+    const ff = new FontFace(name, `url("${absUrl(cf.src)}")`, { display: "swap" });
+    ff.load().then(f => document.fonts.add(f)).catch(e => console.warn("font", name, e));
+    return;
+  }
   if (!(name in FONTS) || loadedFonts.has(name)) return;
   loadedFonts.add(name);
   const l = document.createElement("link");
@@ -35,6 +48,7 @@ const loadFont = (A.loadFont = name => {
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const clamp = (n, lo, hi) => Math.min(Math.max(n, lo), hi);
+const txt = s => esc(s).replace(/\r?\n/g, "<br>"); // a text with line breaks
 const getPath = (A.getPath = (o, k) => k.split(".").reduce((x, p) => (x == null ? x : x[p]), o));
 // Paths saved by the editors start with "/" (e.g. /images/x.jpg). Make them relative so the
 // site also works at an address like username.github.io/repo-name/.
@@ -60,7 +74,10 @@ const styleStr = (A.styleStr = (s, kind) => {
   const out = [];
   if (kind === "text") {
     if (+s.s && +s.s !== 1) out.push(`--s:${clamp(+s.s, 0.5, 4)}`);
-    if (s.font in FONTS) { loadFont(s.font); out.push(`font-family:"${s.font}",var(--font-body)`); }
+    if (isFont(s.font)) { loadFont(s.font); out.push(`font-family:"${s.font}",var(--font-body)`); }
+    if (+s.lh) out.push(`line-height:${clamp(+s.lh, 0.8, 3)}`);
+    if (s.ps != null && s.ps !== "" && !isNaN(+s.ps)) out.push(`--ps:${clamp(+s.ps, 0, 4)}em`);
+    if (+s.ls) out.push(`letter-spacing:${clamp(+s.ls, -0.1, 0.5)}em`);
     if (isColor(s.color)) out.push(`color:${s.color}`);
     if (["right", "center", "left", "justify"].includes(s.align)) out.push(`text-align:${s.align}`);
   } else if (kind === "img") {
@@ -105,7 +122,7 @@ const PAGE_BG = new Set(["past_page", "page_home", "page_larp", "page_events"]);
 
 function applyTheme(t = {}) {
   const r = document.documentElement.style;
-  const fam = n => (n in FONTS ? `"${n}", "Assistant", sans-serif` : null);
+  const fam = n => (isFont(n) ? `"${n}", "Assistant", sans-serif` : null);
   for (const [v, n] of [["--font-heading", t.font_heading], ["--font-body", t.font_body]]) {
     if (fam(n)) { loadFont(n); r.setProperty(v, fam(n)); } else r.removeProperty(v);
   }
@@ -133,17 +150,20 @@ function extras(cid) {
     const k = `${cid}.extra.${id}`;
     if (x.type === "img")
       return x.src ? imgTag(x.src, x.alt || "", "x-img", B("layout", `${k}.src`, "img") + U(`x-${id}`)) : "";
+    if (x.type === "shape")
+      return `<div class="x-shape" data-shape="${SHAPES.includes(x.shape) ? x.shape : "rect"}"${A.edit ? ` data-f="layout" data-k="${k}" data-t="shape"` : ""}${U(`x-${id}`)}><i></i></div>`;
     // a copy of a heading keeps its tag and look; a text box is a small article
     const tag = ["h1", "h2", "h3", "p"].includes(x.tag) ? x.tag : "div";
     const cls = String(x.cls ?? "prose").replace(/[^\w -]/g, "");
     const plain = x.kind === "text";
-    return `<${tag} class="${cls} x-text"${B("layout", `${k}.html`, plain ? "text" : "html")}${U(`x-${id}`)}>${plain ? esc(x.html) : x.html || ""}</${tag}>`;
+    return `<${tag} class="${cls} x-text"${B("layout", `${k}.html`, plain ? "text" : "html")}${U(`x-${id}`)}>${plain ? txt(x.html) : x.html || ""}</${tag}>`;
   }).join("");
 }
 
 const UNIT_PROPS = ["--ux", "--uy", "--uw", "--uh", "--uz", "--fx", "--fy", "transform", "transform-origin", "clip-path",
-  "background-color", "border-radius", "border", "box-shadow", "opacity", "padding", "box-sizing", "--uo", "--ms"];
+  "background-color", "border-radius", "border", "box-shadow", "opacity", "padding", "box-sizing", "--uo", "--ms", "rotate", "filter"];
 const SHADOWS = { 1: "0 4px 14px rgba(0,0,0,.28)", 2: "0 12px 34px rgba(0,0,0,.5)" };
+const SHAPES = (A.SHAPES = ["rect", "circle", "triangle", "diamond", "star", "line"]);
 const isPhone = (A.isPhone = () => innerWidth < FREE_MIN);
 const rgba = (hex, a) => {
   const n = parseInt(hex.slice(1), 16);
@@ -186,8 +206,11 @@ A.applyUnit = function applyUnit(u, it, on) {
       u.style.clipPath = `inset(${r(fy * k)}% ${r((100 - fx) * k)}% ${r((100 - fy) * k)}% ${r(fx * k)}%${+it.box?.r ? ` round ${r(+it.box.r / z)}px` : ""})`;
     }
   }
-  // box look: background, rounded corners, frame, shadow, transparency
+  // turned (free layout on a computer only)
+  if (on && +it.rot && !isPhone()) u.style.rotate = `${clamp(+it.rot, -360, 360)}deg`;
   const b = it.box || {};
+  if (u.classList.contains("x-shape")) return applyShape(u, it, b);
+  // box look: background, rounded corners, frame, shadow, transparency
   if (isColor(b.bg)) u.style.backgroundColor = /^#[0-9a-f]{6}$/i.test(b.bg) ? rgba(b.bg, b.bga ?? 1) : b.bg;
   if (+b.r) u.style.borderRadius = `${clamp(+b.r, 0, 999)}px`;
   if (+b.bw) u.style.border = `${clamp(+b.bw, 0, 20)}px solid ${isColor(b.bc) ? b.bc : "#000"}`;
@@ -200,6 +223,31 @@ A.applyUnit = function applyUnit(u, it, on) {
   if (+m.s) u.style.setProperty("--ms", clamp(+m.s, 0.5, 4));
   u.hidden = !!it.hide || (isPhone() && !!m.hide);
 };
+// A shape: color (optionally fading out), soft edges, frame, shadow, transparency.
+function applyShape(u, it, b) {
+  const i = u.firstElementChild;
+  if (!i) return;
+  i.removeAttribute("style");
+  const c = isColor(b.fill) ? b.fill : "#8d0f5b";
+  const f = clamp(+(b.fs ?? 60), 0, 100), solid = 100 - f;
+  const fades = {
+    radial: `radial-gradient(closest-side, ${c} ${solid}%, transparent)`,
+    down: `linear-gradient(to bottom, ${c} ${solid}%, transparent)`,
+    up: `linear-gradient(to top, ${c} ${solid}%, transparent)`,
+    side: `linear-gradient(to left, transparent, ${c} ${f / 2}%, ${c} ${100 - f / 2}%, transparent)`,
+  };
+  i.style.background = fades[b.fade] || c;
+  const plain = ["rect", "circle", "line"].includes(u.dataset.shape);
+  if (+b.r && u.dataset.shape !== "circle" && plain) i.style.borderRadius = `${clamp(+b.r, 0, 999)}px`;
+  if (+b.bw && plain) i.style.border = `${clamp(+b.bw, 0, 20)}px solid ${isColor(b.bc) ? b.bc : "#000"}`;
+  const fl = [];
+  if (+b.blur) fl.push(`blur(${clamp(+b.blur, 0, 200)}px)`);
+  if (SHADOWS[b.sh]) fl.push(`drop-shadow(${SHADOWS[b.sh]})`);
+  if (fl.length) u.style.filter = fl.join(" ");
+  if (b.op != null && +b.op < 1) u.style.opacity = clamp(+b.op, 0.02, 1);
+  u.hidden = !!it.hide;
+}
+
 // Grow an area if its content got taller, and scale it down on screens narrower than it was designed for.
 A.fitFree = function fitFree(root = document) {
   if (innerWidth < FREE_MIN) return;
@@ -308,9 +356,9 @@ const pages = {
       <section class="hero"${section("hero")}>${FZ("home-hero")}
         ${imgTag(site.logo, site.name, "", B("site", "logo", "img") + U("logo"))}${FZE("home-hero")}</section>
       <section class="band"${section("home_band")}>${FZ("home-band")}
-        <p class="quote"${B("home", "quote", "text", "ציטוט")}${U("quote")}>${esc(h.quote)}</p>
-        <p class="source"${B("home", "quote_source", "text", "מקור הציטוט")}${U("source")}>${esc(h.quote_source)}</p>
-        <p class="tagline"${B("home", "tagline", "text", "שורת משנה")}${U("tagline")}>${esc(h.tagline)}</p>${FZE("home-band")}
+        <p class="quote"${B("home", "quote", "text", "ציטוט")}${U("quote")}>${txt(h.quote)}</p>
+        <p class="source"${B("home", "quote_source", "text", "מקור הציטוט")}${U("source")}>${txt(h.quote_source)}</p>
+        <p class="tagline"${B("home", "tagline", "text", "שורת משנה")}${U("tagline")}>${txt(h.tagline)}</p>${FZE("home-band")}
       </section>
       <section class="intro-sec"${section("home_intro")}>${FZ("home-intro")}
         <div class="prose narrow center"${B("home", "intro", "html")}${U("intro")}>${h.intro || ""}</div>${FZE("home-intro")}</section>
@@ -324,7 +372,7 @@ const pages = {
     applySectionBg(main, "page_larp");
     main.innerHTML = `
       <header class="page-band"${section("larp_band")}>${FZ("larp-head")}
-        <h1${B("what-is-larp", "title", "text", "כותרת")}${U("title")}>${esc(p.title)}</h1>${FZE("larp-head")}</header>
+        <h1${B("what-is-larp", "title", "text", "כותרת")}${U("title")}>${txt(p.title)}</h1>${FZE("larp-head")}</header>
       <article class="prose narrow larp-body">${FZ("larp-body")}
         ${p.image ? imgTag(p.image, p.title, "lead", B("what-is-larp", "image", "img") + U("lead") + (A.edit ? " data-optional" : ""))
           : A.edit ? addImgBtn("what-is-larp", "image", "+ הוספת תמונה בראש העמוד") : ""}
@@ -350,8 +398,8 @@ const pages = {
     };
     main.innerHTML = `
       <header class="page-band"${section("events_band")}>${FZ("events-head")}
-        <h1${B("events", "title", "text", "כותרת")}${U("title")}>${esc(events.title)}</h1>
-        ${has(events.intro) || A.edit ? `<p${B("events", "intro", "text", "טקסט מתחת לכותרת")}${U("intro")}>${esc(events.intro)}</p>` : ""}${FZE("events-head")}</header>
+        <h1${B("events", "title", "text", "כותרת")}${U("title")}>${txt(events.title)}</h1>
+        ${has(events.intro) || A.edit ? `<p${B("events", "intro", "text", "טקסט מתחת לכותרת")}${U("intro")}>${txt(events.intro)}</p>` : ""}${FZE("events-head")}</header>
       <section class="cards">
         ${shown.map(card).join("") || (A.edit ? "" : `<p class="empty">אין כרגע אירועים פתוחים – עקבו אחרינו בפייסבוק.</p>`)}
         ${A.edit ? `<button type="button" class="ed-add-card" data-act="add-event">+ אירוע חדש</button>` : ""}
@@ -381,8 +429,8 @@ const pages = {
     const hasImgs = arr(e.images).some(Boolean) || A.edit;
     main.innerHTML = `
       <article class="event">${FZ(cid)}
-        <h1 class="glow"${B("events", `${K}.title`, "text", "שם האירוע")}${U("title")}>${esc(e.title)}</h1>
-        ${has(e.subtitle) || A.edit ? `<p class="subtitle"${B("events", `${K}.subtitle`, "text", "משפט תיאור קצר")}${U("subtitle")}>${esc(e.subtitle)}</p>` : ""}
+        <h1 class="glow"${B("events", `${K}.title`, "text", "שם האירוע")}${U("title")}>${txt(e.title)}</h1>
+        ${has(e.subtitle) || A.edit ? `<p class="subtitle"${B("events", `${K}.subtitle`, "text", "משפט תיאור קצר")}${U("subtitle")}>${txt(e.subtitle)}</p>` : ""}
         <div class="event-layout${hasImgs ? "" : " no-images"}" data-wrap>
           <div class="prose"${B("events", `${K}.body`, "html")}${U("body")}>${e.body || ""}</div>
           ${hasImgs ? `<div class="event-images" data-wrap${B("events", `${K}.images`, "imgs")}${maxAttr(6)}>${imgList("events", `${K}.images`, e.images, e.title)}</div>` : ""}
@@ -396,13 +444,13 @@ const pages = {
     document.body.classList.add("dark", "stars");
     applySectionBg(main, "past_page");
     main.innerHTML = `
-      <header class="past-head">${FZ("past-head")}<h1${B("past-events", "title", "text", "כותרת")}${U("title")}>${esc(p.title)}</h1>
-        ${has(p.intro) || A.edit ? `<p${B("past-events", "intro", "text", "טקסט מתחת לכותרת")}${U("intro")}>${esc(p.intro)}</p>` : ""}${FZE("past-head")}</header>
+      <header class="past-head">${FZ("past-head")}<h1${B("past-events", "title", "text", "כותרת")}${U("title")}>${txt(p.title)}</h1>
+        ${has(p.intro) || A.edit ? `<p${B("past-events", "intro", "text", "טקסט מתחת לכותרת")}${U("intro")}>${txt(p.intro)}</p>` : ""}${FZE("past-head")}</header>
       ${arr(p.events).map((ev, i) => {
         const n = arr(ev.images).filter(Boolean).length;
         const K = `events.${i}`, cid = `past-${ev.id || `i${i}`}`;
         return `<section class="past-item${n || A.edit ? "" : " no-images"}"${item("past-events", "events", i)}>${FZ(cid)}
-          <div class="past-text" data-wrap><h2${B("past-events", `${K}.title`, "text", "שם")}${U("title")}>${esc(ev.title)}</h2>
+          <div class="past-text" data-wrap><h2${B("past-events", `${K}.title`, "text", "שם")}${U("title")}>${txt(ev.title)}</h2>
             <div class="prose"${B("past-events", `${K}.description`, "html")}${U("desc")}>${ev.description || ""}</div></div>
           ${n || A.edit ? `<div class="past-images n${Math.min(Math.max(n, 1), 2)}" data-wrap${B("past-events", `${K}.images`, "imgs")}${maxAttr(2)}>${imgList("past-events", `${K}.images`, ev.images, ev.title)}</div>` : ""}${FZE(cid)}
         </section>`;

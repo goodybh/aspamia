@@ -256,3 +256,20 @@ img[data-u] { object-position: var(--fx, 50%) var(--fy, 50%); }
   [data-u][style*="--ms"] { --s: var(--ms) !important; }
   :where([data-u][style*="--ms"]) { font-size: calc(1em * var(--s)); }
 }
+
+/* spacing between paragraphs chosen in the editor */
+[style*="--ps:"] > :is(p, h2, h3, ul, ol) { margin-block: 0 var(--ps); }
+[style*="--ps:"] > :last-child { margin-bottom: 0; }
+
+/* shapes added in the editor (decoration: shown on computer screens) */
+.x-shape { position: relative; min-height: 4px; pointer-events: none; }
+body.editing .x-shape { pointer-events: auto; }
+.x-shape > i { position: absolute; inset: 0; display: block; background: #8d0f5b; }
+.x-shape[data-shape=circle] > i { border-radius: 50%; }
+.x-shape[data-shape=triangle] > i { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.x-shape[data-shape=diamond] > i { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.x-shape[data-shape=star] > i { clip-path: polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%); }
+@media (min-width: 821px) { .fz.on .x-shape { height: calc(var(--uh, 160) * 1px); } }
+@media (max-width: 820px) { .x-shape { display: none !important; } }
+[style*="line-height"] > :is(p, h2, h3, ul, ol, li) { line-height: inherit; }
+.prose u, .x-text u { text-decoration-thickness: 1px; text-underline-offset: .15em; }

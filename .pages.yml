@@ -137,4 +137,5 @@ content:
       - { name: font_heading, label: פונט לכותרות, type: select, options: { values: ["Assistant", "Heebo", "Rubik", "IBM Plex Sans Hebrew", "Varela Round", "Alef", "Secular One", "Suez One", "Frank Ruhl Libre", "David Libre", "Noto Serif Hebrew", "Bellefair", "Miriam Libre", "Amatic SC", "Karantina"] } }
       - { name: font_body, label: פונט לטקסט, type: select, options: { values: ["Assistant", "Heebo", "Rubik", "IBM Plex Sans Hebrew", "Varela Round", "Alef", "Secular One", "Suez One", "Frank Ruhl Libre", "David Libre", "Noto Serif Hebrew", "Bellefair", "Miriam Libre", "Amatic SC", "Karantina"] } }
       - { name: text_scale, label: "גודל הטקסט בכל האתר (1 = רגיל, 1.1 = גדול ב-10%)", type: number, options: { min: 0.85, max: 1.3, step: 0.05 } }
+      - { name: fonts, label: פונטים שהועלו, type: object, list: true, hidden: true, fields: [{ name: name, type: string }, { name: src, type: string }] }
       # רקעים של אזורים (sections) נערכים במצב העריכה באתר, בכפתור 🎨 רקע
