@@ -247,8 +247,11 @@ async function pickImage({ maxW = 2000, keepPng = false, quality = 0.88, bg = fa
   if (!file) return null;
   try {
     const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
-    if (bg && bmp.width < 1600)
-      toast(`התמונה קטנה (${bmp.width} פיקסלים ברוחב), ולכן ברקע של עמוד שלם היא עלולה להיראות מטושטשת. עדיף תמונה ברוחב 1920 ומעלה.`, "error");
+    if (bg && bmp.width < 1600 && !await confirmBox(
+      `<b>התמונה קטנה מדי לרקע: ${bmp.width}×${bmp.height} פיקסלים.</b><br>
+       ברקע של עמוד שלם היא תימתח לרוחב המסך (בדרך כלל 1920 פיקסלים ויותר) ולכן תיראות מטושטשת – בלי קשר לאתר.<br>
+       <small>עדיף תמונה ברוחב 1920 פיקסלים ומעלה. ב-Canva: הורדה ← להגדיל את "גודל" ל-×2 או ×3, או לעצב מראש בגודל 1920×1080.</small>`,
+      "להשתמש בכל זאת")) return null;
     const base = file.name.replace(/\.[^.]+$/, "").normalize("NFKD").replace(/[^\w-]+/g, "-")
       .replace(/^-+|-+$/g, "").toLowerCase().slice(0, 40) || "image";
     const stamp = Date.now().toString(36);
