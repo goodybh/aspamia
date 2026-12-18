@@ -4,9 +4,11 @@
   "text_scale": 1,
   "sections": {
     "past_page": {
-      "type": "image",
+      "type": "color",
       "dim": 0.45,
-      "image": "/images/untitled-design-mxrbz0zi.jpg"
+      "image": "/images/untitled-design-mxrbz0zi.jpg",
+      "c1": "#ffffff",
+      "c2": "#c41239"
     },
     "page_larp": {
       "type": "gradient",
