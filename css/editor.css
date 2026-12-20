@@ -335,3 +335,65 @@ body:has(.ed-modal-back) #ed-sel, body:has(.ed-modal-back) > .ed-sel-bar { visib
 .ed-share-card span { color: #555; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ed-share-card small { color: #888; direction: ltr; text-align: right; }
 .ed-form textarea { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #94a3b8; border-radius: 5px; font: inherit; resize: vertical; }
+
+/* ---------- round 6 ---------- */
+/* text toolbar: one compact strip pinned to the top of the screen (or the bottom when the text is up there) */
+#ed-tb {
+  position: fixed !important; left: 50% !important; translate: -50% 0; bottom: auto; width: max-content;
+  max-width: min(1060px, calc(100vw - 16px)); display: flex; flex-wrap: wrap; gap: 3px 4px; align-items: center;
+  padding: 4px 6px; font-size: 12.5px; border-radius: 9px;
+}
+#ed-tb.bottom { top: auto !important; bottom: 8px; }
+#ed-tb .ed-tb-row { display: contents; }
+#ed-tb .ed-tb-row + .ed-tb-row { margin: 0; padding: 0; border: 0; }
+#ed-tb button { padding: 2px 6px; }
+#ed-tb select { padding: 1px 2px; font-size: 12px; }
+#ed-tb .ed-grp { padding: 0 3px; }
+#ed-tb .ed-tb-form { flex-basis: 100%; }
+#ed-tb .ed-sw { width: 18px; height: 18px; }
+#ed-tb .ed-tb-x { order: 99; margin-inline-start: auto; font-weight: 700; }
+#ed-tb[hidden], body.ed-dragging #ed-tb { display: none !important; }
+
+/* handles on every side and corner */
+.ed-hd[data-hd=n] { top: -7px; left: calc(50% - 7px); cursor: ns-resize; }
+.ed-hd[data-hd=ne] { top: -7px; right: -7px; cursor: nesw-resize; }
+.ed-hd[data-hd=nw] { top: -7px; left: -7px; cursor: nwse-resize; }
+.ed-hd.ed-rot { top: -38px; }
+
+/* a text is picked first (frame), written in on the next click */
+@media (min-width: 821px) { body.editing .fz [data-u][data-t]:not(:focus) { cursor: move; } body.editing .x-car[data-u] { cursor: move; } }
+body.editing [data-u]:focus { outline: 2px dashed rgba(37, 99, 235, .6); outline-offset: 3px; cursor: text; }
+
+/* whole parts of a page */
+.ed-sec-host { position: relative; }
+.ed-sec-bar {
+  position: absolute; top: 6px; right: 8px; z-index: 30; display: flex; gap: 3px; align-items: center; padding: 3px 5px;
+  border-radius: 8px; background: rgba(15, 23, 42, .85); color: #fff; font: 12px system-ui, sans-serif;
+  opacity: 0; transition: opacity .15s; pointer-events: none;
+}
+.ed-sec-host:hover > .ed-sec-bar, .ed-sec-bar:focus-within { opacity: 1; pointer-events: auto; }
+.ed-sec-bar span { padding-inline: 4px; opacity: .85; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-sec-bar button { border: 0; border-radius: 5px; padding: 2px 7px; background: rgba(255,255,255,.14); color: #fff; cursor: pointer; font: inherit; }
+.ed-sec-bar button:hover { background: rgba(255,255,255,.3); }
+.ed-sec-hidden {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center; margin: 16px auto; padding: 10px 14px;
+  max-width: 900px; border: 2px dashed #94a3b8; border-radius: 10px; background: rgba(255,255,255,.9); color: #0f172a; font: 14px system-ui, sans-serif;
+}
+.ed-sec-hidden button { border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; padding: 4px 10px; cursor: pointer; }
+
+/* the tools at the bottom of an area: always a little visible */
+.ed-fz-bar { opacity: .5; }
+
+/* pictures of a scrolling strip */
+.ed-car-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; margin-bottom: 12px; max-height: 50vh; overflow: auto; }
+.ed-car-it { border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; background: #f8fafc; }
+.ed-car-it img { display: block; width: 100%; height: 90px; object-fit: cover; }
+.ed-car-it div { display: flex; justify-content: center; gap: 4px; padding: 4px; }
+.ed-car-it button, .ed-modal [data-ci=add] { border: 1px solid #cbd5e1; border-radius: 5px; background: #fff; padding: 2px 8px; cursor: pointer; }
+/* the top bar stays one line on computer screens: the status text gets shorter instead */
+@media (min-width: 1000px) {
+  #ed-bar { flex-wrap: nowrap; }
+  #ed-status { flex: 0 1 auto; min-width: 30px; }
+  #ed-bar > button { flex: none; }
+}
+@media (min-width: 1000px) and (max-width: 1550px) { #ed-bar button { padding: 5px 8px; font-size: 13px; } #ed-bar { gap: 5px; } }

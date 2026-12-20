@@ -48,7 +48,38 @@ const loadFont = (A.loadFont = name => {
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const clamp = (n, lo, hi) => Math.min(Math.max(n, lo), hi);
-const txt = s => esc(s).replace(/\r?\n/g, "<br>"); // a text with line breaks
+// A short text (title, tagline…): plain text with line breaks, or – once styled in the editor – a little HTML.
+const RICH_OK = new Set(["STRONG", "EM", "B", "I", "U", "S", "SPAN", "BR", "A", "P", "UL", "OL", "LI"]);
+const STYLE_OK = ["color", "background-color", "text-decoration", "text-decoration-line"];
+const isRich = s => /<\/?[a-z][^>]*>/i.test(String(s ?? ""));
+function richText(s) {
+  const tpl = document.createElement("template");
+  tpl.innerHTML = String(s);
+  const walk = node => {
+    for (const c of [...node.childNodes]) {
+      if (c.nodeType === 3) continue;
+      if (c.nodeType !== 1 || /^(SCRIPT|STYLE|TEMPLATE|IFRAME|OBJECT)$/.test(c.tagName)) { c.remove(); continue; }
+      walk(c);
+      if (!RICH_OK.has(c.tagName)) { c.replaceWith(...c.childNodes); continue; }
+      for (const at of [...c.attributes]) {
+        if (at.name === "style") {
+          const keep = STYLE_OK.filter(k => c.style.getPropertyValue(k)).map(k => `${k}:${c.style.getPropertyValue(k)}`).join(";");
+          if (keep) c.setAttribute("style", keep); else c.removeAttribute("style");
+        } else if (!(at.name === "href" && c.tagName === "A" && /^(https?:|mailto:|tel:|#|[\w-]+\.html)/i.test(at.value))) c.removeAttribute(at.name);
+      }
+    }
+  };
+  walk(tpl.content);
+  return tpl.innerHTML;
+}
+const txt = s => (isRich(s) ? richText(s) : esc(s).replace(/\r?\n/g, "<br>"));
+// the same text without any styling (menu, cards, tab title, image descriptions)
+const plain = (A.plain = s => {
+  if (!isRich(s)) return String(s ?? "");
+  const tpl = document.createElement("template");
+  tpl.innerHTML = String(s).replace(/<br\s*\/?>/gi, " ").replace(/<\/(p|li)>/gi, " ");
+  return tpl.content.textContent.replace(/\s+/g, " ").trim();
+});
 const getPath = (A.getPath = (o, k) => k.split(".").reduce((x, p) => (x == null ? x : x[p]), o));
 // Paths saved by the editors start with "/" (e.g. /images/x.jpg). Make them relative so the
 // site also works at an address like username.github.io/repo-name/.
@@ -155,6 +186,13 @@ function extras(cid) {
     const k = `${cid}.extra.${id}`;
     if (x.type === "img")
       return x.src ? imgTag(x.src, x.alt || "", "x-img", B("layout", `${k}.src`, "img") + U(`x-${id}`)) : "";
+    if (x.type === "carousel") {
+      const imgs = arr(x.images).filter(Boolean);
+      return `<div class="x-car"${A.edit ? ` data-f="layout" data-k="${k}" data-t="carousel"` : ""}${U(`x-${id}`)}>
+        <div class="x-car-track">${imgs.map(s => `<img src="${esc(asset(s))}" alt="" loading="lazy" draggable="false">`).join("")
+          || (A.edit ? `<span class="x-car-empty">גלריה נגללת – הוסיפו תמונות</span>` : "")}</div>
+        <button type="button" class="x-car-btn x-car-next" aria-label="הבא">‹</button><button type="button" class="x-car-btn x-car-prev" aria-label="הקודם">›</button></div>`;
+    }
     if (x.type === "shape")
       return `<div class="x-shape" data-shape="${SHAPES.includes(x.shape) ? x.shape : "rect"}"${A.edit ? ` data-f="layout" data-k="${k}" data-t="shape"` : ""}${U(`x-${id}`)}><i></i></div>`;
     // a copy of a heading keeps its tag and look; a text box is a small article
@@ -206,7 +244,7 @@ A.applyUnit = function applyUnit(u, it, on) {
     u.style.setProperty("--uw", Math.round(+it.w));
     if (it.h != null) u.style.setProperty("--uh", Math.round(+it.h));
   }
-  if (on && it.z) u.style.setProperty("--uz", +it.z);
+  if (on && it.z != null && it.z !== "" && !isNaN(+it.z)) u.style.setProperty("--uz", +it.z);
   if (u.tagName === "IMG") {
     const fx = clamp(it.fx ?? 50, 0, 100), fy = clamp(it.fy ?? 50, 0, 100), z = clamp(+it.zoom || 1, 1, 4);
     if (it.fx != null || it.fy != null) { u.style.setProperty("--fx", `${fx}%`); u.style.setProperty("--fy", `${fy}%`); }
@@ -281,6 +319,30 @@ addEventListener("resize", () => {
   }, 80);
 });
 document.addEventListener("load", e => { if (e.target.tagName === "IMG") A.fitFree(); }, true);
+// Scrolling picture strips: the arrows, and the mouse near an edge moves the strip.
+document.addEventListener("click", e => {
+  const b = e.target.closest(".x-car-btn");
+  if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const tr = b.parentElement.querySelector(".x-car-track");
+  tr.scrollBy({ left: (b.classList.contains("x-car-next") ? -1 : 1) * tr.clientWidth * 0.8, behavior: "smooth" });
+}, true);
+let carHover = null;
+document.addEventListener("pointermove", e => {
+  const car = e.pointerType === "mouse" && !document.body.classList.contains("ed-dragging") ? e.target.closest?.(".x-car") : null;
+  if (!car) { carHover = null; return; }
+  const r = car.getBoundingClientRect(), p = (e.clientX - r.left) / r.width;
+  const v = p < 0.3 ? -(0.3 - p) / 0.3 : p > 0.7 ? (p - 0.7) / 0.3 : 0; // -1 … 1
+  const run = !carHover;
+  carHover = { tr: car.querySelector(".x-car-track"), v };
+  if (run) (function step() {
+    if (!carHover) return;
+    if (carHover.v) carHover.tr.scrollLeft += carHover.v * 9;
+    requestAnimationFrame(step);
+  })();
+}, { passive: true });
+document.addEventListener("pointerleave", () => { carHover = null; });
+
 // elements with a link: click (or Enter) opens it
 const followLink = (e, u) => {
   const h = u.dataset.href;
@@ -317,7 +379,7 @@ const FB_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="current
 function renderHeader(site, events) {
   const shown = events.events.filter(e => e.show !== false);
   const sub = shown.map(e =>
-    `<li><a href="event.html?e=${encodeURIComponent(e.slug)}">${esc(e.title)}</a></li>`).join("");
+    `<li><a href="event.html?e=${encodeURIComponent(e.slug)}">${esc(plain(e.title))}</a></li>`).join("");
   const current = new URLSearchParams(location.search).get("e");
   const items = [
     { page: "home", href: "index.html", label: "עמוד ראשי" },
@@ -363,9 +425,9 @@ function renderFooter(site, { kofi = false } = {}) {
   fixPaths(footer);
 }
 
-const setTitle = (site, title) => { document.title = title ? `${title} | ${site.short_name || site.name}` : site.name; };
+const setTitle = (site, title) => { title = plain(title); document.title = title ? `${title} | ${site.short_name || site.name}` : site.name; };
 const imgTag = (src, alt = "", cls = "", bind = "") =>
-  `<img src="${esc(asset(src))}" alt="${esc(alt)}" loading="lazy"${cls ? ` class="${cls}"` : ""}${bind}>`;
+  `<img src="${esc(asset(src))}" alt="${esc(plain(alt))}" loading="lazy"${cls ? ` class="${cls}"` : ""}${bind}>`;
 // A list of images; keeps each image's index so the editor can address it.
 const imgList = (f, k, srcs, alt = "") =>
   arr(srcs).map((s, i) => (s ? imgTag(s, alt, "", (A.edit ? ` data-f="${f}" data-k="${k}.${i}" data-t="img"` : "") + U(`img${i}`)) : "")).join("");
@@ -417,7 +479,7 @@ const pages = {
       const href = `event.html?e=${encodeURIComponent(e.slug)}`;
       const inner = `
         <div class="card-img">${pic ? imgTag(pic, e.title) : ""}</div>
-        <div class="card-body"><h2>${esc(e.title)}</h2>${e.subtitle ? `<p>${esc(e.subtitle)}</p>` : ""}</div>`;
+        <div class="card-body"><h2>${txt(e.title)}</h2>${e.subtitle ? `<p>${txt(e.subtitle)}</p>` : ""}</div>`;
       return A.edit
         ? `<div class="card${e.show === false ? " is-hidden" : ""}"${item("events", "events", i, "event")}>${inner}
              <a class="card-open" href="${href}">פתיחה ועריכה ←</a></div>`
@@ -486,6 +548,44 @@ const pages = {
   },
 };
 
+// Each top part of a page ("area": the logo, the red band, the gallery…) can be moved up/down, hidden,
+// and put in front of / behind its neighbours. Saved in layout.json under "page:<page>".
+const pageKey = (A.pageKey = () => (PAGE === "event" ? `page:ev-${new URLSearchParams(location.search).get("e") || ""}` : `page:${PAGE}`));
+function secIdOf(el) {
+  const fzs = el.querySelectorAll(".fz");
+  if (fzs.length === 1) return fzs[0].dataset.free;
+  return `${el.tagName.toLowerCase()}.${el.classList[0] || "part"}`;
+}
+A.applySections = function applySections(main) {
+  const P = lay()[pageKey()] || {};
+  const kids = [...main.children].filter(k => !k.matches(".ed-sec-hidden"));
+  const seen = {};
+  for (const k of kids) { let id = secIdOf(k); if (seen[id]) id += `-${++seen[id]}`; else seen[id] = 1; k.dataset.sec = id; }
+  // order
+  const order = Array.isArray(P.order) ? P.order : [];
+  if (order.length) {
+    const orig = kids.map(k => k.dataset.sec);
+    const known = order.filter(id => orig.includes(id));
+    const result = [...known];
+    orig.forEach((id, i) => { // a part that is new since the order was saved stays after the part it followed
+      if (result.includes(id)) return;
+      const prev = orig.slice(0, i).reverse().find(x => result.includes(x));
+      result.splice(prev ? result.indexOf(prev) + 1 : 0, 0, id);
+    });
+    const byId = Object.fromEntries(kids.map(k => [k.dataset.sec, k]));
+    const tail = [...main.children].filter(k => !kids.includes(k));
+    main.append(...result.map(id => byId[id]), ...tail);
+  }
+  const hidden = Array.isArray(P.hide) ? P.hide : [];
+  const layers = P.layers || {};
+  for (const k of kids) {
+    k.hidden = hidden.includes(k.dataset.sec);
+    const z = layers[k.dataset.sec];
+    if (z != null && !isNaN(+z)) { k.style.position = "relative"; k.style.zIndex = +z; k.dataset.layer = z; }
+    else if (k.dataset.layer != null) { k.style.removeProperty("position"); k.style.removeProperty("z-index"); delete k.dataset.layer; }
+  }
+};
+
 A.render = async function render() {
   const main = document.getElementById("main");
   const [site, events, theme, layout] = await Promise.all([
@@ -502,6 +602,7 @@ A.render = async function render() {
   const opts = (await pages[PAGE](main, site, events)) || {};
   fixPaths(main);
   renderFooter(site, opts);
+  A.applySections(main);
   A.applyLayout(main);
   if (A.onRender) A.onRender();
   document.fonts?.ready.then(() => A.fitFree());

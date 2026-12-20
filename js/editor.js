@@ -350,6 +350,7 @@ function buildBar() {
     <span class="ed-spacer"></span>
     <button type="button" data-act="undo" id="ed-undo" title="ביטול הפעולה האחרונה (Ctrl+Z)" disabled>↶ בטל</button>
     <button type="button" data-act="redo" id="ed-redo" title="החזרת הפעולה (Ctrl+Y)" disabled>↷ חזור</button>
+    <button type="button" data-act="add-menu" id="ed-add" title="הוספת טקסט, תמונה, כפתור, צורה או גלריה נגללת – לאזור שבאמצע המסך (או של האלמנט שנבחר)">＋ הוספה</button>
     <button type="button" data-act="phone" class="ed-phone-btn" title="איך האתר נראה בטלפון, וסידור מיוחד לטלפון">📱 תצוגת טלפון</button>
     <button type="button" data-act="bg" id="ed-pagebg" hidden title="תמונה או צבע לרקע של כל העמוד">🎨 רקע העמוד</button>
     <button type="button" data-act="design" title="פונטים, צבעי האתר וגודל הטקסט">🅰 פונטים וצבעים</button>
@@ -471,7 +472,7 @@ async function rerender() {
 
 function decorate() {
   const $$ = s => document.querySelectorAll(s);
-  $$("[data-t=text]").forEach(el => { el.contentEditable = PLAIN; el.spellcheck = true; });
+  $$("[data-t=text]").forEach(el => { el.contentEditable = "true"; el.spellcheck = true; });
   $$("[data-t=html]").forEach(el => { el.contentEditable = "true"; });
   $$("img[data-t=img]").forEach(el => { el.classList.add("ed-img"); el.loading = "eager"; el.title = "לחצו כדי לשנות את התמונה"; });
   $$("[data-t=imgs]").forEach(el => {
@@ -557,7 +558,7 @@ function bindEvents() {
 
 function sync(el) {
   const { f, k, t } = el.dataset;
-  setPath(A.files[f], k, t === "text" ? plainText(el) : cleanHTML(el.innerHTML));
+  setPath(A.files[f], k, t === "text" ? shortText(el) : cleanHTML(el.innerHTML));
   touch(f, `text:${f}:${k}`);
   placeToolbar();
 }
@@ -566,10 +567,15 @@ function sync(el) {
 function plainText(el) {
   return el.innerText.replace(/\r/g, "").replace(/[ \t]*\n[ \t]*/g, "\n").replace(/\n{3,}/g, "\n\n").replace(/^\s+|\s+$/g, "");
 }
+// A short text (title, tagline): plain text, unless it has styling (bold, colour, list…) – then a little HTML.
+function shortText(el) {
+  const html = cleanHTML(el.innerHTML.replace(/<div>/gi, "<br>").replace(/<\/div>/gi, ""));
+  if (!/<(?!br\s*\/?>)[a-z]/i.test(html)) return plainText(el);
+  return html.replace(/^(<br>)+|(<br>)+$/g, "");
+}
 // Down one line, with no empty line in between.
 function newLine(el) {
-  if (el.dataset.t === "html") return document.execCommand("insertLineBreak") || document.execCommand("insertHTML", false, "<br>");
-  if (!document.execCommand("insertLineBreak")) document.execCommand("insertText", false, "\n");
+  if (!document.execCommand("insertLineBreak")) document.execCommand("insertHTML", false, "<br>");
 }
 
 function onClick(e) {
@@ -606,6 +612,15 @@ const ACTIONS = {
   redo: () => undoRedo(1),
   design: () => openDesign(),
   share: () => openShare(),
+  "add-menu": async () => {
+    const type = await modal({
+      title: "＋ הוספה לעמוד",
+      body: `<p class="ed-small">האלמנט החדש נכנס לאזור של האלמנט שבחרתם – ואם לא בחרתם, לאזור שבאמצע המסך. אחר כך גוררים אותו לאן שרוצים.</p>`,
+      buttons: [{ label: "ביטול", value: null }, { label: "✎ טקסט", value: "text" }, { label: "🖼 תמונה", value: "img" },
+        { label: "🔘 כפתור", value: "button" }, { label: "● צורה", value: "shape" }, { label: "🎞 גלריה נגללת", value: "carousel" }],
+    });
+    if (type) LY.addToPage(type);
+  },
   settings: () => openSettings(),
   bg: el => openBg(el.dataset.key || el.closest("[data-bg]").dataset.bg),
   "panel-toggle": el => el.closest("#ed-panel").classList.toggle("collapsed"),
@@ -811,6 +826,7 @@ function buildToolbar() {
       <span class="ed-grp"><input type="color" data-c="color" title="צבע הטקסט"><button type="button" data-c="color-reset" title="צבע רגיל">↺</button></span>
       <span class="ed-grp"><button type="button" data-c="align-right" title="יישור לימין">ימין</button><button type="button" data-c="align-center" title="מרכוז">מרכז</button><button type="button" data-c="align-left" title="יישור לשמאל">שמאל</button><button type="button" data-c="align-justify" title="יישור לשני הצדדים">⇔</button></span>
       <button type="button" data-c="br" title="ירידת שורה בלי רווח (גם Shift+Enter)">↵ שורה</button>
+      <button type="button" data-c="close" class="ed-tb-x" title="סיום העריכה (Esc)">✕</button>
     </div>
     <div class="ed-tb-row"><span class="ed-tb-l">צבעי האתר:</span><span class="ed-swatches" title="לחיצה צובעת את הטקסט (או רק את המילים המסומנות)"></span></div>
     <div class="ed-tb-row">
@@ -828,11 +844,11 @@ function buildToolbar() {
     </div>
     <div class="ed-tb-row ed-rich">
       <span class="ed-grp">
-        <button type="button" data-c="h2" title="כותרת גדולה">כותרת</button><button type="button" data-c="h3" title="כותרת ביניים">כותרת קטנה</button><button type="button" data-c="p" title="טקסט רגיל">טקסט</button>
+        <span class="ed-long"><button type="button" data-c="h2" title="כותרת גדולה">כותרת</button><button type="button" data-c="h3" title="כותרת ביניים">כותרת קטנה</button><button type="button" data-c="p" title="טקסט רגיל">טקסט</button></span>
         <button type="button" data-c="ul" title="רשימה עם נקודות">• רשימה</button><button type="button" data-c="ol" title="רשימה ממוספרת">1. רשימה</button>
       </span>
       <button type="button" data-c="link">🔗 קישור</button>
-      <button type="button" data-c="button" class="ed-accent">＋ כפתור</button>
+      <button type="button" data-c="button" class="ed-accent ed-long">＋ כפתור</button>
     </div>
     <div class="ed-tb-form" hidden></div>
   </div>`);
@@ -886,7 +902,7 @@ function setStyle(el, patch) {
 function showToolbar(el) {
   cur = el;
   tb.hidden = false;
-  tb.querySelectorAll(".ed-rich").forEach(x => (x.hidden = el.dataset.t !== "html"));
+  tb.querySelectorAll(".ed-long").forEach(x => (x.hidden = el.dataset.t !== "html")); // headings and buttons: long texts only
   const fs = tb.querySelector("[data-c=font]");
   if (fs.options.length !== A.fontNames().length + 2) fs.innerHTML = `<option value="">פונט רגיל</option>${fontOptions()}`;
   const form = tb.querySelector(".ed-tb-form");
@@ -911,12 +927,12 @@ function updateTbState() {
 function placeToolbar() {
   if (!cur || !tb || tb.hidden) return;
   const r = cur.getBoundingClientRect();
-  const top0 = (document.getElementById("ed-bar")?.offsetHeight || 0) + (document.getElementById("site-header")?.offsetHeight || 0) + 6;
-  const w = tb.offsetWidth, hh = tb.offsetHeight;
-  let top = r.top - hh - 8;
-  if (top < top0) top = r.bottom + 8 + hh < innerHeight ? r.bottom + 8 : top0;
-  tb.style.top = `${top + scrollY}px`;
-  tb.style.left = `${clamp(r.right - w, 8, Math.max(8, innerWidth - w - 8)) + scrollX}px`;
+  const top0 = (document.getElementById("ed-bar")?.offsetHeight || 0) + 4;
+  const hh = tb.offsetHeight;
+  // over the text? then at the bottom of the screen
+  const atBottom = r.top < top0 + hh + 8 && r.bottom > top0;
+  tb.classList.toggle("bottom", atBottom);
+  tb.style.top = atBottom ? "" : `${top0}px`;
   LY.redraw();
 }
 
@@ -945,6 +961,7 @@ function onTbClick(e) {
   else if (c === "ul") document.execCommand("insertUnorderedList");
   else if (c === "ol") document.execCommand("insertOrderedList");
   else if (c === "br") newLine(cur);
+  else if (c === "close") { cur.blur(); hideToolbar(); LY.redraw(); }
   else if (c === "pal-add") addToPalette(tb.querySelector("[data-c=color]").value);
   else if (c === "wcolor-apply" || c === "mark") {
     if (getSelection().isCollapsed) return toast("קודם סמנו את המילים");

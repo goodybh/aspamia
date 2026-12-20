@@ -13,7 +13,9 @@ const U_LABEL = {
 const uLabel = l => U_LABEL[l] || (/^img(\d+)$/.test(l) ? `תמונה ${+l.slice(3) + 1}` : l.startsWith("x-") ? "האלמנט" : l);
 const desk = () => innerWidth >= A.FREE_MIN;
 const isShape = u => !!u?.classList?.contains("x-shape");
-const sized = u => u?.tagName === "IMG" || isShape(u); // has its own height
+const isCar = u => !!u?.classList?.contains("x-car");
+const isText = u => !!u?.matches?.("[data-t=text],[data-t=html]");
+const sized = u => u?.tagName === "IMG" || isShape(u) || isCar(u); // has its own height
 const SHAPE_LABEL = { rect: "מרובע", circle: "עיגול", triangle: "משולש", diamond: "מעוין", star: "כוכב", line: "קו" };
 const SHAPE_ICON = { rect: "■", circle: "●", triangle: "▲", diamond: "◆", star: "★", line: "━" };
 const round = n => Math.round(n);
@@ -129,6 +131,7 @@ export function initLayout(ctx) {
   C = ctx; A = ctx.A;
   box = C.h(`<div id="ed-sel" hidden dir="rtl">
     <span class="ed-hd" data-hd="w"></span><span class="ed-hd" data-hd="e"></span>
+    <span class="ed-hd ed-img-only" data-hd="n"></span><span class="ed-hd ed-img-only" data-hd="ne"></span><span class="ed-hd ed-img-only" data-hd="nw"></span>
     <span class="ed-hd ed-img-only" data-hd="s"></span><span class="ed-hd ed-img-only" data-hd="se"></span><span class="ed-hd ed-img-only" data-hd="sw"></span>
     <span class="ed-hd ed-rot" data-hd="rot" title="גררו כדי לסובב (Shift: בקפיצות של 15°)">⟳</span>
   </div>`);
@@ -152,8 +155,14 @@ export function initLayout(ctx) {
     deselect();
   }, true);
   document.addEventListener("pointerdown", onShiftPick, true);
+  document.addEventListener("mousedown", onTextDown, true);
+  document.addEventListener("dblclick", e => {
+    const u = e.target.closest?.("[data-u]");
+    if (u && isText(u) && document.activeElement !== u) editAt(u, e.clientX, e.clientY);
+  }, true);
   document.addEventListener("pointerdown", onImgDown, true);
   document.addEventListener("click", onAreaBarClick);
+  document.addEventListener("click", onSectionClick, true);
   document.addEventListener("keydown", onKey);
   addEventListener("scroll", draw, { passive: true });
   addEventListener("resize", () => { A.fitFree(); draw(); });
@@ -197,17 +206,19 @@ function draw() {
   box.classList.toggle("free", free);
   box.classList.toggle("desk", desk());
   box.classList.toggle("crop", mode === "crop");
-  const key = [free, img, isShape(sel), mode, desk(), sel.dataset.u, group.size, alignOpen, !!peekItem(sel).href, clipKind()].join("|");
+  const key = [free, img, isShape(sel), mode, desk(), sel.dataset.u, group.size, alignOpen, !!peekItem(sel).href, clipKind(), document.activeElement === sel].join("|");
   if (bar.dataset.key !== key) { bar.dataset.key = key; bar.innerHTML = barHTML(free, img); }
   if (!desk()) { bar.style.left = bar.style.top = ""; return; } // phones: the toolbar sits at the bottom of the screen
   // Below the element (or above it near the bottom of the window), clear of the text toolbar, inside the window.
   const bb = rot ? turnedBox(r, rot) : r;
   const bw = bar.offsetWidth, bh = bar.offsetHeight;
+  // below the element, else above it – never under the text toolbar
   const tb = document.getElementById("ed-tb");
-  const tr = tb && !tb.hidden && sel.isContentEditable ? tb.getBoundingClientRect() : null;
-  const tbBelow = tr && tr.top >= bb.top + bb.height - 4;
-  let top = (tbBelow ? tr.bottom + 6 : bb.top + bb.height + 9) + (rot ? 0 : 0);
-  if (top + bh > innerHeight - 6) top = (tr && !tbBelow ? Math.min(tr.top, bb.top) : bb.top) - bh - 9;
+  const tr = tb && !tb.hidden ? tb.getBoundingClientRect() : null;
+  const hits = y => tr && y < tr.bottom + 4 && y + bh > tr.top - 4;
+  let top = bb.top + bb.height + 9;
+  if (top + bh > innerHeight - 6 || hits(top)) top = bb.top - bh - 9;
+  if (top < 4 || hits(top)) top = tr && tr.top > innerHeight / 2 ? Math.max(4, tr.top - bh - 8) : Math.min(innerHeight - bh - 6, Math.max(tr ? tr.bottom + 8 : 4, bb.top + 9));
   const left = Math.min(Math.max(8, bb.left + bb.width - bw), innerWidth - bw - 8);
   bar.style.left = `${left + scrollX}px`;
   bar.style.top = `${Math.max(top, 4) + scrollY}px`;
@@ -247,7 +258,9 @@ function barHTML(free, img) {
   }
   const phone = !desk();
   return `${desk() ? `<button type="button" data-b="move" class="ed-move" title="גררו כדי להזיז. Shift+לחיצה על אלמנט נוסף בוחרת כמה יחד">✥ הזזה</button>` : ""}
+    ${isText(sel) && document.activeElement !== sel ? `<button type="button" data-b="write" title="כתיבה בטקסט (או לחיצה נוספת / לחיצה כפולה עליו)">✎ עריכת טקסט</button>` : ""}
     ${img ? `<button type="button" data-b="replace">🖼 החלפה</button><button type="button" data-b="crop">✂ חיתוך</button>` : ""}
+    ${isCar(sel) ? `<button type="button" data-b="car">🖼 תמונות</button>` : ""}
     <button type="button" data-b="style" title="${isShape(sel) ? "צבע, דהייה, שוליים מטושטשים, שקיפות וסיבוב" : "רקע, פינות מעוגלות, מסגרת, צל, שקיפות וסיבוב"}">🎨 עיצוב</button>
     <button type="button" data-b="dup" title="שכפול (Ctrl+D)">⧉ שכפול</button>
     <button type="button" data-b="link" class="${peekItem(sel).href ? "on" : ""}" title="${peekItem(sel).href ? `קישור: ${escH(peekItem(sel).href)}` : "לחיצה על האלמנט תוביל לעמוד או לאתר"}">🔗${phone ? "" : " קישור"}</button>
@@ -255,7 +268,7 @@ function barHTML(free, img) {
     ${clipKind() ? `<button type="button" data-b="paste-style" title="הדבקת העיצוב שהועתק (Ctrl+Alt+V)">📋 הדבקת עיצוב</button>` : ""}
     ${li && !free ? `<button type="button" data-b="prev" title="להזיז ימינה">→</button><button type="button" data-b="next" title="להזיז שמאלה">←</button>` : ""}
     ${desk() ? `<button type="button" data-b="align" class="${alignOpen ? "on" : ""}" title="יישור בתוך האזור">⫼ יישור</button>` : ""}
-    ${free ? `<button type="button" data-b="front" title="להביא קדימה">⬆</button><button type="button" data-b="back" title="לשלוח אחורה">⬇</button>` : ""}
+    ${desk() ? `<button type="button" data-b="front" title="קדימה – מעל האלמנט שחופף לו (גם מעל אזור שכן)">⬆ קדימה</button><button type="button" data-b="back" title="אחורה – מאחורי האלמנט שחופף לו (גם מאחורי אזור שכן)">⬇ אחורה</button>` : ""}
     ${phone ? `<button type="button" data-b="mup" title="להזיז למעלה בטלפון">▲ למעלה</button><button type="button" data-b="mdown" title="להזיז למטה בטלפון">▼ למטה</button>
       <button type="button" data-b="mhide" title="להסתיר רק בטלפונים">🙈 הסתרה בטלפון</button>` : ""}
     ${size}
@@ -283,6 +296,8 @@ async function onBarClick(e) {
   if (a === "style") return openBox();
   if (a === "dup") return duplicate(u);
   if (a === "link") return editLink(u);
+  if (a === "write") return editAt(u);
+  if (a === "car") return editCarousel(u);
   if (a === "copy-style") return copyStyle(u);
   if (a === "paste-style") return pasteStyle(u);
   if (a === "align") { alignOpen = !alignOpen; draw(); return; }
@@ -331,12 +346,45 @@ async function replaceImage(u) {
   C.rerender();
 }
 
+const meets = (a, b) => a.left < b.right - 2 && b.left < a.right - 2 && a.top < b.bottom - 2 && b.top < a.bottom - 2;
+// One step in front of / behind the element it overlaps. With nothing to pass in its own area,
+// the whole area goes in front of / behind the neighbouring area it overlaps.
 function restack(u, front) {
-  const fz = fzOf(u), a = areaOf(stableCid(fz));
-  const zs = Object.values(a.items || {}).map(it => +it.z || 1);
-  itemOf(u).z = front ? Math.max(...zs, 1) + 1 : Math.max(Math.min(...zs, 1) - 1, 0);
-  A.applyLayout(fz.parentElement);
+  const fz = fzOf(u);
+  if (!makeFree(fz)) return;
+  const cid = stableCid(fz);
+  const units = [...fz.querySelectorAll("[data-u]")].filter(o => o.closest(".fz") === fz && !o.hidden);
+  const zOf = o => { const z = peekItem(o).z; return z == null || z === "" || isNaN(+z) ? 1 : +z; };
+  const order = units.map((o, i) => ({ o, z: zOf(o), i })).sort((a, b) => a.z - b.z || a.i - b.i).map(x => x.o);
+  const ur = u.getBoundingClientRect();
+  const at = order.indexOf(u);
+  const pass = front ? order.slice(at + 1).find(o => meets(ur, o.getBoundingClientRect()))
+    : order.slice(0, at).reverse().find(o => meets(ur, o.getBoundingClientRect()));
+  if (pass) {
+    order.splice(at, 1);
+    order.splice(order.indexOf(pass) + (front ? 1 : 0), 0, u);
+    order.forEach((o, i) => { const it = L()[cid].items[o.dataset.u] ||= {}; it.z = i + 1; });
+    A.applyLayout(fz.parentElement);
+    save();
+    draw();
+    return C.toast(front ? "הובא קדימה" : "נשלח אחורה");
+  }
+  // the neighbouring areas it overlaps
+  const main = document.getElementById("main");
+  const mine = fz.closest("#main > *");
+  const others = [...main.children].filter(s => s !== mine && !s.hidden && s.dataset.sec && meets(ur, s.getBoundingClientRect()));
+  if (!others.length || !mine?.dataset.sec) {
+    return C.toast(front ? "הוא כבר הכי קדמי. כדי להסתיר משהו מאחוריו, גררו אותו מעל האלמנט." : "הוא כבר הכי אחורי. כדי שיסתתר, גררו אותו מתחת לאלמנט אחר.");
+  }
+  const P = L()[A.pageKey()] ||= {};
+  const ly = P.layers ||= {};
+  const lv = id => +(ly[id] ?? 0);
+  if (front) ly[mine.dataset.sec] = Math.max(...others.map(s => lv(s.dataset.sec)), 0) + 1;
+  else { ly[mine.dataset.sec] ??= 1; for (const s of others) ly[s.dataset.sec] = Math.max(lv(s.dataset.sec), lv(mine.dataset.sec) + 1); }
+  A.applySections(main);
   save();
+  draw();
+  C.toast(front ? "כל האזור הובא קדימה – מעל האזור השכן" : "כל האזור נשלח אחורה – מאחורי האזור השכן");
 }
 
 // Moving / removing an image inside a list also moves the layout that belongs to it.
@@ -368,8 +416,29 @@ function moveInList(u, d) {
   C.rerender();
 }
 
+// After an element goes away in a designed area, the elements below it move up and the area gets shorter.
+function closeGap(u) {
+  if (!isFree(u)) return;
+  const fz = fzOf(u), a = L()[stableCid(fz)];
+  if (!a) return;
+  const y = u.offsetTop, b = y + u.offsetHeight;
+  const others = [...fz.querySelectorAll("[data-u]")].filter(o => o !== u && !o.hidden && o.closest(".fz") === fz);
+  if (others.some(o => o.offsetTop < b - 1 && o.offsetTop + o.offsetHeight > y + 1)) return; // something beside it
+  const below = others.filter(o => o.offsetTop >= b - 1);
+  const H = +a.H || b;
+  if (below.length) {
+    const d = Math.min(...below.map(o => o.offsetTop)) - y;
+    for (const o of below) { const it = a.items[o.dataset.u] ||= {}; it.y = Math.round(o.offsetTop - d); }
+    a.H = Math.max(40, Math.round(H - d));
+  } else {
+    const top = Math.max(0, ...others.map(o => o.offsetTop + o.offsetHeight));
+    a.H = Math.max(40, Math.round(top + Math.max(0, H - b)));
+  }
+}
+
 async function remove(u) {
   const label = u.dataset.u, cid = cidOf(u);
+  closeGap(u);
   if (label.startsWith("x-")) { // an element added in the editor: really delete it
     const a = L()[cid];
     delete a.extra?.[label.slice(2)];
@@ -406,7 +475,8 @@ async function remove(u) {
 /* ---------- dragging: move, resize, area height, crop ---------- */
 
 function onImgDown(e) {
-  const img = e.target.closest?.("img[data-u].ed-img, .x-shape[data-u]");
+  if (e.target.closest?.(".x-car-btn")) return;
+  const img = e.target.closest?.("img[data-u].ed-img, .x-shape[data-u], .x-car[data-u]");
   if (!img || e.button !== 0) return;
   if (mode === "crop" && sel === img) return; // handled by the frame
   if (!desk()) return;
@@ -424,7 +494,7 @@ function onBoxDown(e) {
   if (mode === "crop" && !e.target.closest(".ed-sel-bar")) { e.preventDefault(); return cropDrag(e, sel); }
 }
 
-function drag(e, u, kind) {
+function drag(e, u, kind, onTap) {
   const fz = fzOf(u);
   if (!fz) return;
   const sx = e.clientX, sy = e.clientY;
@@ -460,6 +530,11 @@ function drag(e, u, kind) {
       if (kind.includes("e")) { w = Math.max(minS, base.w + lx); cx = (w - base.w) / 2; }
       if (kind.includes("w")) { w = Math.max(minS, base.w - lx); cx = -(w - base.w) / 2; }
       if (kind.includes("s") && sized(u)) { hh = Math.max(minS, base.h + ly); cy = (hh - base.h) / 2; }
+      if (kind.includes("n") && sized(u)) { hh = Math.max(minS, base.h - ly); cy = -(hh - base.h) / 2; }
+      if (kind.length === 2 && ev.shiftKey && sized(u)) { // a corner with Shift: keep the proportions
+        hh = Math.max(minS, w * base.h / base.w);
+        cy = (kind.includes("n") ? -1 : 1) * (hh - base.h) / 2;
+      }
       const ccx = base.x + base.w / 2 + cx * cos - cy * sin, ccy = base.y + base.h / 2 + cx * sin + cy * cos;
       it.w = round(w);
       if (sized(u)) it.h = round(hh);
@@ -478,6 +553,7 @@ function drag(e, u, kind) {
     document.body.classList.remove("ed-dragging");
     showGuides(fz, []);
     if (started) { save(); A.fitFree(); draw(); }
+    else if (onTap) onTap();
   };
   addEventListener("pointermove", move);
   addEventListener("pointerup", finish);
@@ -556,7 +632,13 @@ function onKey(e) {
   if (!sel) return;
   const ae = document.activeElement;
   const typing = ae && (ae.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName));
-  if (e.key === "Escape") { if (mode === "crop") { endCrop(); draw(); } else if (!typing) deselect(); return; }
+  if (e.key === "Escape") {
+    if (mode === "crop") { endCrop(); draw(); }
+    else if (typing && ae === sel) { ae.blur(); draw(); } // stop writing, keep it picked
+    else if (!typing) deselect();
+    return;
+  }
+  if (e.key === "Enter" && !typing && isText(sel)) { e.preventDefault(); return editAt(sel); }
   const field = /^(INPUT|TEXTAREA|SELECT)$/.test(ae?.tagName);
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === "KeyD" && !field) { // e.code: works with a Hebrew keyboard too
     e.preventDefault();
@@ -585,7 +667,71 @@ function onKey(e) {
 
 /* ---------- area tools: add text / image / button, original layout, hidden elements, height ---------- */
 
+// Every top part of the page: ▲ ▼ move it, 🗑 hide it (the parts below move up). Hidden parts are listed at the end.
+const PAGE_PART = { "home-hero": "אזור הלוגו", "home-band": "הפס האדום (הציטוט)", "home-intro": "אזור הטקסט", "home-gallery": "אזור התמונות",
+  "larp-head": "הכותרת", "larp-body": "הטקסט", "events-head": "הכותרת", "section.cards": "כרטיסי האירועים", "past-head": "הכותרת" };
+function partName(el) {
+  const id = el.dataset.sec || "";
+  if (PAGE_PART[id]) return PAGE_PART[id];
+  const t = el.querySelector("h1,h2,.quote,p")?.textContent.trim();
+  return t ? `"${t.slice(0, 28)}${t.length > 28 ? "…" : ""}"` : "אזור";
+}
+function decorateSections() {
+  const main = document.getElementById("main");
+  if (!main) return;
+  main.querySelectorAll(":scope > .ed-sec-hidden").forEach(x => x.remove());
+  const parts = [...main.children].filter(k => k.dataset.sec);
+  for (const k of parts) {
+    k.querySelector(":scope > .ed-sec-bar")?.remove();
+    if (k.hidden) continue;
+    k.classList.add("ed-sec-host");
+    k.insertAdjacentHTML("beforeend", `<div class="ed-sec-bar" contenteditable="false" dir="rtl" data-sec-of="${escH(k.dataset.sec)}">
+      <span>${escH(partName(k))}</span>
+      <button type="button" data-sec="up" title="להזיז את כל האזור למעלה">▲</button><button type="button" data-sec="down" title="להזיז את כל האזור למטה">▼</button>
+      <button type="button" data-sec="hide" title="להסתיר את כל האזור (אפשר להחזיר)">🗑 הסתרת האזור</button></div>`);
+  }
+  const hidden = parts.filter(k => k.hidden);
+  if (hidden.length) main.insertAdjacentHTML("beforeend", `<div class="ed-sec-hidden" contenteditable="false" dir="rtl"><b>אזורים מוסתרים בעמוד:</b>
+    ${hidden.map(k => `<button type="button" data-sec-show="${escH(k.dataset.sec)}">👁 להחזיר את ${escH(partName(k))}</button>`).join("")}</div>`);
+}
+async function onSectionClick(e) {
+  const show = e.target.closest?.("[data-sec-show]");
+  const b = e.target.closest?.(".ed-sec-bar [data-sec]");
+  if (!show && !b) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const main = document.getElementById("main");
+  const P = L()[A.pageKey()] ||= {};
+  if (show) {
+    P.hide = (P.hide || []).filter(x => x !== show.dataset.secShow);
+    if (!P.hide.length) delete P.hide;
+    save();
+    return C.rerender();
+  }
+  const id = b.closest(".ed-sec-bar").dataset.secOf;
+  const ids = [...main.children].filter(k => k.dataset.sec).map(k => k.dataset.sec);
+  if (b.dataset.sec === "hide") {
+    (P.hide ||= []).push(id);
+    deselect();
+    save();
+    await C.rerender();
+    return C.toast("האזור הוסתר. אפשר להחזיר אותו מהרשימה בתחתית העמוד (או ↶ בטל).");
+  }
+  const i = ids.indexOf(id), j = i + (b.dataset.sec === "up" ? -1 : 1);
+  // skip over hidden parts
+  let k = j;
+  const isHidden = x => (P.hide || []).includes(ids[x]);
+  while (k >= 0 && k < ids.length && isHidden(k)) k += b.dataset.sec === "up" ? -1 : 1;
+  if (k < 0 || k >= ids.length) return C.toast(b.dataset.sec === "up" ? "האזור כבר ראשון" : "האזור כבר אחרון");
+  [ids[i], ids[k]] = [ids[k], ids[i]];
+  P.order = ids;
+  save();
+  await C.rerender();
+  document.querySelector(`#main > [data-sec="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
 function decorateAreas() {
+  decorateSections();
   document.querySelectorAll(".fz").forEach(fz => {
     const host = fz.parentElement;
     if (!host) return;
@@ -600,6 +746,7 @@ function decorateAreas() {
       <button type="button" data-fz="img" title="הוספת תמונה לאזור">＋ תמונה</button>
       <button type="button" data-fz="button" title="הוספת כפתור עם קישור">＋ כפתור</button>
       <button type="button" data-fz="shape" title="עיגול, מרובע ועוד – לקישוט ולרקע מאחורי דברים">＋ צורה</button>
+      <button type="button" data-fz="carousel" title="פס תמונות שזז כשמעבירים עליו את העכבר">＋ גלריה נגללת</button>
       ${on ? `<button type="button" data-fz="reset" title="חזרה לסידור הרגיל של האזור">↺ סידור מקורי</button>` : ""}
       ${hidden ? `<button type="button" data-fz="hidden">👁 מוסתרים (${hidden})</button>` : ""}
     </div>`);
@@ -664,7 +811,13 @@ async function addElement(fz, type) {
   // don't drop it right on top of an element added a moment ago
   const taken = Object.entries(a.items).filter(([k, it]) => k.startsWith("x-") && it.y != null).map(([, it]) => it.y);
   while (taken.some(v => Math.abs(v - y) < 30)) y += 60;
-  if (type === "shape") {
+  if (type === "carousel") {
+    const p = await C.pickImage({ maxW: 1600 });
+    if (!p) return;
+    const w = round(Math.min(a.W, 1000));
+    a.extra[id] = { type: "carousel", images: [p] };
+    a.items[`x-${id}`] = { x: round((a.W - w) / 2), y, w, h: 260 };
+  } else if (type === "shape") {
     const line = shape === "line";
     const w = line ? 320 : 200, hh = line ? 6 : 200;
     a.extra[id] = { type: "shape", shape };
@@ -690,6 +843,7 @@ async function addElement(fz, type) {
   if (!u) return;
   select(u);
   if (type === "shape") C.toast("גררו כדי להזיז, הריבועים בצדדים מותחים, ⟳ מסובב. ⬇ שולח אותה אל מאחורי טקסט.");
+  if (type === "carousel") editCarousel(u);
   if (type === "button") C.editButton(u.querySelector("a.button"));
   else if (type === "text") {
     u.focus();
@@ -726,15 +880,60 @@ document.addEventListener("pointerdown", e => {
 
 export function renameArea(from, to) {
   const l = L();
-  if (!l[from] || from === to) return;
-  l[to] = l[from];
-  delete l[from];
+  if (from === to) return;
+  for (const [a, b] of [[from, to], [`page:${from}`, `page:${to}`]]) if (l[a]) { l[b] = l[a]; delete l[a]; }
   save();
 }
 export function dropArea(cid) {
-  if (L()[cid]) { delete L()[cid]; save(); }
+  if (L()[cid] || L()[`page:${cid}`]) { delete L()[cid]; delete L()[`page:${cid}`]; save(); }
+}
+// "＋ הוספה" in the top bar: into the area of the picked element, or the area in the middle of the screen
+export function addToPage(type) {
+  let fz = sel && fzOf(sel);
+  if (!fz) {
+    const mid = innerHeight / 2;
+    const all = [...document.querySelectorAll("#main .fz")].filter(f => !f.closest("[hidden]"));
+    fz = all.find(f => { const r = f.parentElement.getBoundingClientRect(); return r.top <= mid && r.bottom >= mid; })
+      || all.sort((x, y) => Math.abs(x.parentElement.getBoundingClientRect().top - mid) - Math.abs(y.parentElement.getBoundingClientRect().top - mid))[0];
+  }
+  if (!fz) return C.toast("אין בעמוד הזה אזור שאפשר להוסיף אליו");
+  return addElement(fz, type);
 }
 export { newId };
+
+/* ---------- the pictures of a scrolling strip ---------- */
+
+async function editCarousel(u) {
+  const key = { ...selKey };
+  const ex = L()[key.cid]?.extra?.[key.label.slice(2)];
+  if (!ex) return;
+  ex.images = (ex.images || []).filter(Boolean);
+  const list = () => ex.images.map((s, i) => `<div class="ed-car-it"><img src="${escH(A.asset(s))}" alt="">
+      <div><button type="button" data-ci="prev" data-i="${i}" title="מוקדם יותר">→</button><button type="button" data-ci="next" data-i="${i}" title="מאוחר יותר">←</button>
+      <button type="button" data-ci="del" data-i="${i}" class="ed-danger" title="הסרה">🗑</button></div></div>`).join("")
+    || `<p class="ed-small">עדיין אין תמונות</p>`;
+  await C.modal({
+    title: "🖼 תמונות הגלריה הנגללת", wide: true,
+    body: `<div class="ed-car-list">${list()}</div>
+      <button type="button" data-ci="add" class="ed-primary">＋ הוספת תמונה</button>
+      <p class="ed-small">מבקרים מזיזים את הפס כשהעכבר קרוב לקצה שלו, בחצים, או בהחלקה באצבע בטלפון. את הגובה והרוחב משנים בריבועים שבצדדים.</p>`,
+    buttons: [{ label: "סיום", value: true, primary: true }],
+    onOpen: m => m.addEventListener("click", async e => {
+      const b = e.target.closest("[data-ci]");
+      if (!b) return;
+      const i = +b.dataset.i, imgs = ex.images;
+      if (b.dataset.ci === "add") { const p = await C.pickImage({ maxW: 1600 }); if (!p) return; imgs.push(p); }
+      if (b.dataset.ci === "del") imgs.splice(i, 1);
+      if (b.dataset.ci === "prev" && i > 0) [imgs[i - 1], imgs[i]] = [imgs[i], imgs[i - 1]];
+      if (b.dataset.ci === "next" && i < imgs.length - 1) [imgs[i + 1], imgs[i]] = [imgs[i], imgs[i + 1]];
+      m.querySelector(".ed-car-list").innerHTML = list();
+      save();
+    }),
+  });
+  await C.rerender();
+  const n = document.querySelector(`[data-free="${key.cid}"] [data-u="${key.label}"]`);
+  if (n) select(n);
+}
 
 /* ---------- a link on a whole element ---------- */
 
@@ -771,7 +970,7 @@ async function editLink(u) {
 /* ---------- copy the look of one element to another ---------- */
 
 const CLIP = "aspamia.styleclip";
-const kindOf = u => (isShape(u) ? "shape" : u.tagName === "IMG" ? "img" : "text");
+const kindOf = u => (isShape(u) ? "shape" : u.tagName === "IMG" || isCar(u) ? "img" : "text");
 function clipKind() { try { return JSON.parse(localStorage.getItem(CLIP))?.kind || ""; } catch { return ""; } }
 function copyStyle(u) {
   const it = peekItem(u), kind = kindOf(u);
@@ -830,6 +1029,35 @@ function turn(e, u) {
   addEventListener("pointermove", move);
   addEventListener("pointerup", () => document.body.classList.remove("ed-dragging"), { once: true });
   addEventListener("pointerup", up);
+}
+
+/* ---------- texts: click = pick (and drag), click again or double-click = write ---------- */
+
+function onTextDown(e) {
+  if (e.button !== 0 || e.shiftKey || e.defaultPrevented) return;
+  const u = e.target.closest?.("[data-u]");
+  if (!u || !isText(u) || !u.closest(".fz")) return;
+  if (document.activeElement === u) return; // already writing in it: normal text selection
+  if (e.target.closest("a.button")) return; // a button inside a text opens its own form
+  e.preventDefault(); // no cursor yet
+  document.activeElement?.blur?.();
+  const again = sel === u && !group.size;
+  if (!again) select(u);
+  const tap = () => { if (again) editAt(u, e.clientX, e.clientY); };
+  if (desk()) drag(e, u, "move", tap);
+  else tap(); // phones: the mouse events of a tap come after the finger is lifted
+
+}
+// start writing in a text, with the cursor where it was clicked (or at the end)
+export function editAt(u, x, y) {
+  if (!u?.isContentEditable) return;
+  u.focus({ preventScroll: true });
+  const s = getSelection();
+  let r = x != null && document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+  if (!r || !u.contains(r.startContainer)) { r = document.createRange(); r.selectNodeContents(u); r.collapse(false); }
+  s.removeAllRanges();
+  s.addRange(r);
+  u.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
 }
 
 /* ---------- Shift+click: pick several elements ---------- */
@@ -901,7 +1129,7 @@ async function duplicate(u) {
     a.extra[id] = { type: "img", src: C.getPath(src, k) };
   } else {
     const plain = u.dataset.t === "text";
-    const x = { type: "html", html: plain ? u.innerText.trim() : C.getPath(src, k) || u.innerHTML };
+    const x = { type: "html", html: C.getPath(src, k) ?? (plain ? u.innerText.trim() : u.innerHTML) };
     if (plain) { x.kind = "text"; x.tag = u.tagName.toLowerCase(); }
     x.cls = [...u.classList].filter(c => !c.startsWith("ed-") && c !== "x-text").join(" ");
     const st = C.getPath(src, `${k}__style`);
