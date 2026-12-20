@@ -210,7 +210,7 @@ body.stars main {
   background: #111; color: #fff; text-decoration: none; padding: 10px 28px; border-radius: 4px; font-weight: 600; margin-top: 6px;
 }
 #site-footer .btn:hover { background: #000; }
-#site-footer .kofi { margin: 0 0 6px; font-size: calc(20px * var(--s, 1) * var(--scale, 1)); }
+#site-footer .kofi { display: block; margin: 0 0 6px; font-size: calc(20px * var(--s, 1) * var(--scale, 1)); }
 #site-footer .copy { margin: 10px 0 0; font-size: calc(14px * var(--s, 1) * var(--scale, 1)); opacity: .75; }
 
 .load-error { text-align: center; padding: 80px 20px; color: var(--crimson); font-size: calc(20px * var(--s, 1) * var(--scale, 1)); }
@@ -361,3 +361,11 @@ body:not(.editing) [data-hov=shadow]:hover { box-shadow: 0 0 0 3px var(--magenta
 /* areas added in the editor */
 .x-sec { position: relative; padding: 40px 20px; }
 body.editing .x-sec { min-height: 120px; }
+
+/* footer: one more line; parts without a link yet are faint while editing */
+#site-footer .note { margin: 0; font-size: calc(17px * var(--s, 1) * var(--scale, 1)); }
+#site-footer .note:empty { display: none; }
+body.editing #site-footer .note:empty { display: block; min-width: 200px; min-height: 1.4em; border: 1px dashed rgba(255,255,255,.5); }
+body.editing #site-footer .note:empty::before { content: "＋ שורה נוספת (כתובת, טלפון…)"; opacity: .6; }
+body.editing #site-footer .ed-off { opacity: .45; }
+#site-footer .copy { white-space: nowrap; }

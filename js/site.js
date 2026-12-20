@@ -628,12 +628,14 @@ function renderHeader(site, events) {
 function renderFooter(site, { kofi = false } = {}) {
   const footer = document.getElementById("site-footer");
   applySectionBg(footer, "footer");
-  footer.innerHTML = `
-    ${kofi && site.kofi_url ? `<p class="kofi"><a href="${esc(site.kofi_url)}">${esc(site.kofi_text || "Ko-fi")}</a></p>` : ""}
-    <a class="fb" href="${esc(site.facebook_url)}" aria-label="פייסבוק">${FB_ICON}</a>
-    <a class="mail" href="mailto:${esc(site.email)}">${esc(site.email)}</a>
-    ${site.newsletter_url ? `<a class="btn" href="${esc(site.newsletter_url)}">${esc(site.newsletter_text || "הרשמה לרשימת התפוצה")}</a>` : ""}
-    <p class="copy">© ${new Date().getFullYear()} ${esc(site.name)}${A.edit ? "" : ` · <a class="edit-link" href="${esc(location.search ? location.search + "&edit" : "?edit")}">עריכה</a>`}</p>`;
+  const link = f => (A.edit ? ` data-sitelink="${f}"` : "");
+  footer.innerHTML = `${FZ("site-footer")}
+    ${kofi && site.kofi_url ? `<a class="kofi" href="${esc(site.kofi_url)}"${B("site", "kofi_text", "text", "טקסט הקישור")}${link("kofi_url")}${U("kofi")}>${txt(site.kofi_text || "Ko-fi")}</a>` : ""}
+    ${site.facebook_url || A.edit ? `<a class="fb${site.facebook_url ? "" : " ed-off"}" href="${esc(site.facebook_url || "#")}" aria-label="פייסבוק"${link("facebook_url")}${U("fb")}>${FB_ICON}</a>` : ""}
+    <a class="mail" href="mailto:${esc(plain(site.email))}"${B("site", "email", "text", "כתובת מייל")}${U("mail")}>${txt(site.email)}</a>
+    ${site.newsletter_url || A.edit ? `<a class="btn${site.newsletter_url ? "" : " ed-off"}" href="${esc(site.newsletter_url || "#")}"${B("site", "newsletter_text", "text", "טקסט הכפתור")}${link("newsletter_url")}${U("news")}>${txt(site.newsletter_text || "הרשמה לרשימת התפוצה")}</a>` : ""}
+    ${has(site.footer_note) || A.edit ? `<p class="note"${B("site", "footer_note", "text", "שורה נוספת (למשל כתובת או טלפון)")}${U("note")}>${txt(site.footer_note)}</p>` : ""}
+    <p class="copy"${U("copy")}>© ${new Date().getFullYear()} ${esc(plain(site.name))}${A.edit ? "" : ` · <a class="edit-link" href="${esc(location.search ? location.search + "&edit" : "?edit")}">עריכה</a>`}</p>${FZE("site-footer")}`;
   fixPaths(footer);
 }
 
@@ -846,6 +848,7 @@ A.render = async function render() {
   renderFooter(site, opts);
   A.applySections(main);
   A.applyLayout(main);
+  A.applyLayout(document.getElementById("site-footer"));
   if (A.onRender) A.onRender();
   document.fonts?.ready.then(() => A.fitFree());
 };

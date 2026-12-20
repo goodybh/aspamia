@@ -127,6 +127,7 @@ content:
       - { name: kofi_text, label: טקסט הקישור ל-Ko-fi, type: string }
       - { name: newsletter_text, label: טקסט כפתור רשימת התפוצה, type: string }
       - { name: newsletter_url, label: "קישור לטופס ההרשמה (למשל Google Forms). ריק = הכפתור לא מוצג", type: string }
+      - { name: footer_note, label: "שורה נוספת בתחתית האתר (כתובת, טלפון…)", type: string }
       # התפריט נערך במצב העריכה באתר (🧭 תפריט ועמודים)
       - name: menu
         label: תפריט

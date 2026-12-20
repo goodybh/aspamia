@@ -589,7 +589,7 @@ function onClick(e) {
   const t = e.target;
   if (!t.closest?.("[data-act=more]")) { const mm = document.querySelector(".ed-more"); if (mm && !mm.hidden) mm.hidden = true; }
   const a = t.closest?.("a");
-  if (a && a.closest(".x-social")) { e.preventDefault(); return; }
+  if (a && a.closest(".x-social, #site-footer") && !a.closest("[data-t=html],[data-t=text]") && !a.matches("[data-t]")) { e.preventDefault(); return; }
   if (a && a.closest("[data-t=html],[data-t=text]")) { // links inside text being edited don't navigate
     e.preventDefault();
     if (a.classList.contains("button")) openButtonForm(a);
@@ -1320,13 +1320,20 @@ function shareFor(pg, html) {
   const pick = re => (html.match(re)?.[1] || "").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n)).replace(/&quot;/g, '"').replace(/&amp;/g, "&");
   return {
     title: own.title || pick(/<title>([^<]*)<\/title>/),
-    description: own.description || pick(/<meta name="description" content="([^"]*)"/),
+    description: own.description || defaultDesc(html, pick),
+    seo: own.seo || own.description || defaultDesc(html, pick),
     image: own.image || s.index?.image || "/images/logo.png",
   };
+}
+function defaultDesc(html, pick) {
+  return pick(/<meta name="description" content="[^"]*" data-default="([^"]*)"/) || pick(/<meta name="description" content="([^"]*)"/);
 }
 function shareHead(html, pg) {
   const v = shareFor(pg, html);
   const a = s => esc(s).replace(/&#39;/g, "'");
+  const pick = re => (html.match(re)?.[1] || "").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n)).replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+  // what Google shows under the page's name
+  html = html.replace(/<meta name="description"[^>]*>/, `<meta name="description" content="${a(v.seo)}" data-default="${a(defaultDesc(html, pick))}">`);
   const block = [
     `<meta property="og:type" content="website">`,
     `<meta property="og:site_name" content="${a(A.files.site?.name || "")}">`,
@@ -1340,6 +1347,15 @@ function shareHead(html, pg) {
   return clean.replace(/(<meta name="description"[^>]*>\r?\n)/, `$1${block}\n`);
 }
 
+// every page of the site, for search engines (sitemap.xml)
+function sitemap() {
+  const urls = ["", "events.html", "past-events.html", "what-is-larp.html",
+    ...arr(A.files.events?.events).filter(e => e.show !== false).map(e => `event.html?e=${encodeURIComponent(e.slug)}`),
+    ...arr(A.files.pages?.pages).map(pg => `page.html?p=${encodeURIComponent(pg.id)}`)];
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map(u =>
+    `  <url><loc>${esc(absShare(u)).replace(/&#38;/g, "&amp;")}</loc></url>`).join("\n")}\n</urlset>\n`;
+}
+
 async function openShare() {
   const pg = pageFile();
   const s = A.files.site;
@@ -1347,19 +1363,22 @@ async function openShare() {
   s.share ||= {};
   const own = s.share[pg] ||= {};
   const defTitle = document.querySelector('meta[property="og:title"]')?.content || document.title;
-  const defDesc = document.querySelector('meta[name="description"]')?.content || "";
+  const md = document.querySelector('meta[name="description"]');
+  const defDesc = md?.dataset.default || md?.content || "";
   const card = () => {
     const img = own.image || s.share.index?.image || "/images/logo.png";
     return `<div class="ed-share-card"><img src="${esc(A.asset(img))}" alt="">
       <div><b>${esc(own.title || defTitle)}</b><span>${esc(own.description || defDesc)}</span><small>${esc(new URL(siteBase()).host)}</small></div></div>`;
   };
   const ok = await modal({
-    title: `📤 תצוגה בשיתוף: ${SHARE_LABEL[pg] || pg}`, wide: true,
-    body: `<p class="ed-small">כך ייראה קישור לעמוד הזה כששולחים אותו בוואטסאפ, בפייסבוק ובאינסטגרם:</p>
+    title: `📤 שיתוף וגוגל: ${SHARE_LABEL[pg] || pg}`, wide: true,
+    body: `<p class="ed-small">כך ייראה קישור לעמוד הזה כששולחים אותו בוואטסאפ, בפייסבוק ובאינסטגרם (ולמטה – מה שגוגל מציג):</p>
       <div class="ed-share-prev">${card()}</div>
       <div class="ed-form">
         <label>כותרת <input data-n="title" maxlength="90" placeholder="${esc(defTitle)}" value="${esc(own.title || "")}"></label>
         <label>תיאור קצר <textarea data-n="description" rows="2" maxlength="200" placeholder="${esc(defDesc)}">${esc(own.description || "")}</textarea></label>
+        <label>🔍 תיאור לגוגל <small>(מה שמופיע מתחת לשם העמוד בתוצאות החיפוש, עד 160 תווים)</small>
+          <textarea data-n="seo" rows="2" maxlength="160" placeholder="${esc(own.description || defDesc)}">${esc(own.seo || "")}</textarea></label>
         <div class="ed-row"><button type="button" data-sh="img">🖼 בחירת תמונה</button>${own.image ? `<button type="button" data-sh="noimg">הסרת התמונה</button>` : ""}</div>
       </div>
       <p class="ed-small">שדה ריק = הטקסט הרגיל של העמוד. בלי תמונה לעמוד מוצגת התמונה של העמוד הראשי (ואם אין – הלוגו).
@@ -1631,6 +1650,12 @@ async function publish() {
       try { html = await rawFile(`${pg}.html`); } catch { continue; }
       const nh = shareHead(html, pg);
       if (nh !== html) tree.push({ path: `${pg}.html`, mode: "100644", type: "blob", content: nh });
+    }
+    if (files.some(f => ["events", "pages", "site"].includes(f))) {
+      let old = null;
+      try { old = await rawFile("sitemap.xml"); } catch {}
+      const sm = sitemap();
+      if (sm !== old) tree.push({ path: "sitemap.xml", mode: "100644", type: "blob", content: sm });
     }
     const newTree = await ghSend("/git/trees", { base_tree: commit.tree.sha, tree });
     const newCommit = await ghSend("/git/commits", {

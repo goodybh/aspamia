@@ -9,6 +9,7 @@ const SNAP = 7; // px on screen
 const U_LABEL = {
   logo: "הלוגו", quote: "הציטוט", source: "מקור הציטוט", tagline: "שורת המשנה", intro: "טקסט הפתיחה",
   title: "הכותרת", subtitle: "משפט התיאור", body: "התוכן", desc: "התיאור", lead: "התמונה",
+  kofi: "קישור Ko-fi", fb: "סמל פייסבוק", mail: "המייל", news: "כפתור רשימת התפוצה", note: "השורה הנוספת", copy: "שורת הזכויות",
 };
 const uLabel = l => U_LABEL[l] || (/^img(\d+)$/.test(l) ? `תמונה ${+l.slice(3) + 1}` : l.startsWith("x-") ? "האלמנט" : l);
 const desk = () => innerWidth >= A.FREE_MIN;
@@ -283,7 +284,8 @@ function barHTML(free, img) {
     <button type="button" data-b="dup" title="שכפול (Ctrl+D)">⧉ שכפול</button>
     <button type="button" data-b="copy-el" title="העתקה, כדי להדביק בעמוד אחר או באזור אחר (Ctrl+C, ואז Ctrl+V)">📄 העתקה</button>
     <button type="button" data-b="lock" class="${locked(sel) ? "on" : ""}" title="${locked(sel) ? "האלמנט נעול – לחיצה משחררת" : "נעילה – כדי שלא יזוז בטעות"}">${locked(sel) ? "🔒" : "🔓"}</button>
-    <button type="button" data-b="link" class="${peekItem(sel).href ? "on" : ""}" title="${peekItem(sel).href ? `קישור: ${escH(peekItem(sel).href)}` : "לחיצה על האלמנט תוביל לעמוד או לאתר"}">🔗${phone ? "" : " קישור"}</button>
+    ${sel.dataset.sitelink ? `<button type="button" data-b="sitelink" title="לאן הקישור מוביל">🔗 לאן מוביל</button>` : ""}
+    <button type="button" data-b="link" ${sel.dataset.sitelink || sel.tagName === "A" ? "hidden" : ""} class="${peekItem(sel).href ? "on" : ""}" title="${peekItem(sel).href ? `קישור: ${escH(peekItem(sel).href)}` : "לחיצה על האלמנט תוביל לעמוד או לאתר"}">🔗${phone ? "" : " קישור"}</button>
     <button type="button" data-b="copy-style" title="העתקת העיצוב (Ctrl+Alt+C)">🖌</button>
     ${clipKind() ? `<button type="button" data-b="paste-style" title="הדבקת העיצוב שהועתק (Ctrl+Alt+V)">📋 הדבקת עיצוב</button>` : ""}
     ${li && !free ? `<button type="button" data-b="prev" title="להזיז ימינה">→</button><button type="button" data-b="next" title="להזיז שמאלה">←</button>` : ""}
@@ -321,6 +323,21 @@ async function onBarClick(e) {
   if (a === "ungroup-g") return ungroup();
   if (a === "del-all") return removeAll();
   if (a === "link") return editLink(u);
+  if (a === "sitelink") {
+    const f = u.dataset.sitelink, site = A.files.site;
+    const names = { facebook_url: "עמוד הפייסבוק", newsletter_url: "טופס ההרשמה לרשימת התפוצה", kofi_url: "Ko-fi" };
+    const v = await C.modal({
+      title: `🔗 קישור ל${names[f] || ""}`,
+      body: `<div class="ed-form"><label>הכתובת <input data-n="u" dir="ltr" value="${escH(site[f] || "")}" placeholder="https://…"></label></div>
+        <p class="ed-small">${f === "newsletter_url" ? "ריק = הכפתור לא מוצג למבקרים." : "ריק = לא מוצג למבקרים."}</p>`,
+      buttons: [{ label: "ביטול", value: null }, { label: "שמירה", primary: true, value: m => m.querySelector("[data-n=u]").value.trim() }],
+    });
+    if (v == null) return;
+    site[f] = v ? C.fixUrl(v) : "";
+    C.touch("site");
+    await C.rerender();
+    return;
+  }
   if (a === "write") return editAt(u);
   if (a === "car") return editCarousel(u);
   if (["icon", "social", "frame"].includes(a)) {
@@ -533,7 +550,7 @@ async function removeAll() {
 
 function onImgDown(e) {
   if (e.target.closest?.(".x-car-btn")) return;
-  const img = e.target.closest?.("img[data-u].ed-img, .x-shape[data-u], .x-car[data-u], .x-icon[data-u], .x-social[data-u], .x-video[data-u], .x-embed[data-u]");
+  const img = e.target.closest?.("img[data-u].ed-img, .x-shape[data-u], .x-car[data-u], .x-icon[data-u], .x-social[data-u], .x-video[data-u], .x-embed[data-u], #site-footer .fb[data-u], #site-footer .copy[data-u]");
   if (!img || e.button !== 0) return;
   if (mode === "crop" && sel === img) return; // handled by the frame
   if (!desk()) return;
