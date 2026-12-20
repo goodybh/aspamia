@@ -14,8 +14,10 @@ const uLabel = l => U_LABEL[l] || (/^img(\d+)$/.test(l) ? `תמונה ${+l.slice
 const desk = () => innerWidth >= A.FREE_MIN;
 const isShape = u => !!u?.classList?.contains("x-shape");
 const isCar = u => !!u?.classList?.contains("x-car");
+const isIconish = u => !!u?.matches?.(".x-icon, .x-social");
+const isFrame = u => !!u?.matches?.(".x-video, .x-embed");
 const isText = u => !!u?.matches?.("[data-t=text],[data-t=html]");
-const sized = u => u?.tagName === "IMG" || isShape(u) || isCar(u); // has its own height
+const sized = u => u?.tagName === "IMG" || isShape(u) || isCar(u) || isIconish(u) || isFrame(u); // has its own height
 const SHAPE_LABEL = { rect: "מרובע", circle: "עיגול", triangle: "משולש", diamond: "מעוין", star: "כוכב", line: "קו" };
 const SHAPE_ICON = { rect: "■", circle: "●", triangle: "▲", diamond: "◆", star: "★", line: "━" };
 const round = n => Math.round(n);
@@ -141,6 +143,7 @@ export function initLayout(ctx) {
     el.addEventListener("pointerdown", onBoxDown);
     el.addEventListener("click", onBarClick);
     el.addEventListener("input", onBarInput);
+    el.addEventListener("change", onBarChange);
   }
   box.addEventListener("wheel", onWheel, { passive: false });
 
@@ -174,7 +177,10 @@ export function select(u) {
   if (group.has(u) && sel) { group.delete(u); group.add(sel); markGroup(); }
   sel = u;
   selKey = { cid: cidOf(u), label: u.dataset.u };
+  const mates = groupOf(u);
+  if (mates.length && !mates.every(m => group.has(m))) { group.clear(); mates.forEach(m => group.add(m)); markGroup(); }
   draw();
+  refreshLayers();
 }
 export function deselect() {
   if (mode === "crop") endCrop();
@@ -189,6 +195,8 @@ export const selectImage = img => select(img);
 // After a re-render the page has new elements: find the selected one again.
 export function refresh() {
   decorateAreas();
+  document.body.classList.toggle("ed-grid", gridOn());
+  setTimeout(refreshLayers, 0);
   if (!selKey) return draw();
   const u = document.querySelector(`[data-free="${selKey.cid}"] [data-u="${selKey.label}"]`);
   if (u && !u.hidden) { sel = u; group.clear(); markGroup(); draw(); } else deselect();
@@ -206,7 +214,8 @@ function draw() {
   box.classList.toggle("free", free);
   box.classList.toggle("desk", desk());
   box.classList.toggle("crop", mode === "crop");
-  const key = [free, img, isShape(sel), mode, desk(), sel.dataset.u, group.size, alignOpen, !!peekItem(sel).href, clipKind(), document.activeElement === sel].join("|");
+  box.classList.toggle("locked", locked(sel));
+  const key = [free, img, isShape(sel), mode, desk(), sel.dataset.u, group.size, alignOpen, !!peekItem(sel).href, clipKind(), document.activeElement === sel, locked(sel), peekItem(sel).g].join("|");
   if (bar.dataset.key !== key) { bar.dataset.key = key; bar.innerHTML = barHTML(free, img); }
   if (!desk()) { bar.style.left = bar.style.top = ""; return; } // phones: the toolbar sits at the bottom of the screen
   // Below the element (or above it near the bottom of the window), clear of the text toolbar, inside the window.
@@ -247,12 +256,18 @@ function barHTML(free, img) {
   if (img && !free) { // the simple size slider, while the area still has its regular layout
     const box2 = li ? sel.closest("[data-t=imgs]") : null;
     const st = (li ? C.getPath(A.files[li.f], `${li.listKey}__style`) : C.getPath(A.files[sel.dataset.f], `${sel.dataset.k}__style`)) || {};
-    if (li && box2) size = `<label>גובה <input type="range" data-size="h" min="120" max="700" step="10" value="${st.h || (box2.classList.contains("gallery") ? 400 : 340)}"></label>`;
+    if (li && box2) size = `<label>סידור <select data-size="lay"><option value="">רשת</option><option value="masonry"${st.lay === "masonry" ? " selected" : ""}>מסונרי (גבהים שונים)</option></select></label>`
+      + (st.lay === "masonry" ? "" : `<label>גובה <input type="range" data-size="h" min="120" max="700" step="10" value="${st.h || (box2.classList.contains("gallery") ? 400 : 340)}"></label>`);
     else if (!extra) size = `<label>רוחב <input type="range" data-size="w" min="10" max="100" step="5" value="${st.w || 100}"></label>`;
   }
   if (group.size) { // several elements picked
-    return `<span class="ed-sel-hint">נבחרו ${group.size + 1} אלמנטים</span>
+    const g0 = peekItem(sel).g, grouped = g0 && [...group].every(m => peekItem(m).g === g0);
+    return `<span class="ed-sel-hint">${grouped ? "קבוצה של" : "נבחרו"} ${group.size + 1} אלמנטים</span>
       <button type="button" data-b="move" class="ed-move" title="גררו כדי להזיז את כולם">✥ הזזה</button>
+      ${grouped ? `<button type="button" data-b="ungroup-g" title="כל אלמנט יעמוד בפני עצמו">✂ פירוק הקבוצה</button>`
+        : `<button type="button" data-b="group" title="לחיצה על אחד מהם תבחר את כולם">🔗 קיבוץ</button>`}
+      <button type="button" data-b="copy-el" title="העתקה של כולם (Ctrl+C)">📄 העתקה</button>
+      <button type="button" data-b="del-all" class="ed-danger" title="מחיקה של כולם">🗑</button>
       <button type="button" data-b="align" class="${alignOpen ? "on" : ""}">⫼ יישור</button>
       <button type="button" data-b="ungroup">ביטול הבחירה</button>${alignOpen ? alignRow() : ""}`;
   }
@@ -261,8 +276,13 @@ function barHTML(free, img) {
     ${isText(sel) && document.activeElement !== sel ? `<button type="button" data-b="write" title="כתיבה בטקסט (או לחיצה נוספת / לחיצה כפולה עליו)">✎ עריכת טקסט</button>` : ""}
     ${img ? `<button type="button" data-b="replace">🖼 החלפה</button><button type="button" data-b="crop">✂ חיתוך</button>` : ""}
     ${isCar(sel) ? `<button type="button" data-b="car">🖼 תמונות</button>` : ""}
+    ${sel.matches(".x-icon") ? `<button type="button" data-b="icon">★ החלפת סמל</button>` : ""}
+    ${sel.matches(".x-social") ? `<button type="button" data-b="social">✎ קישורים</button>` : ""}
+    ${isFrame(sel) ? `<button type="button" data-b="frame">✎ ${sel.matches(".x-video") ? "קישור לסרטון" : "מה מוצג"}</button>` : ""}
     <button type="button" data-b="style" title="${isShape(sel) ? "צבע, דהייה, שוליים מטושטשים, שקיפות וסיבוב" : "רקע, פינות מעוגלות, מסגרת, צל, שקיפות וסיבוב"}">🎨 עיצוב</button>
     <button type="button" data-b="dup" title="שכפול (Ctrl+D)">⧉ שכפול</button>
+    <button type="button" data-b="copy-el" title="העתקה, כדי להדביק בעמוד אחר או באזור אחר (Ctrl+C, ואז Ctrl+V)">📄 העתקה</button>
+    <button type="button" data-b="lock" class="${locked(sel) ? "on" : ""}" title="${locked(sel) ? "האלמנט נעול – לחיצה משחררת" : "נעילה – כדי שלא יזוז בטעות"}">${locked(sel) ? "🔒" : "🔓"}</button>
     <button type="button" data-b="link" class="${peekItem(sel).href ? "on" : ""}" title="${peekItem(sel).href ? `קישור: ${escH(peekItem(sel).href)}` : "לחיצה על האלמנט תוביל לעמוד או לאתר"}">🔗${phone ? "" : " קישור"}</button>
     <button type="button" data-b="copy-style" title="העתקת העיצוב (Ctrl+Alt+C)">🖌</button>
     ${clipKind() ? `<button type="button" data-b="paste-style" title="הדבקת העיצוב שהועתק (Ctrl+Alt+V)">📋 הדבקת עיצוב</button>` : ""}
@@ -295,9 +315,28 @@ async function onBarClick(e) {
   const u = sel, a = b.dataset.b;
   if (a === "style") return openBox();
   if (a === "dup") return duplicate(u);
+  if (a === "lock") return toggleLock(u);
+  if (a === "copy-el") return copyElement(u);
+  if (a === "group") return makeGroup();
+  if (a === "ungroup-g") return ungroup();
+  if (a === "del-all") return removeAll();
   if (a === "link") return editLink(u);
   if (a === "write") return editAt(u);
   if (a === "car") return editCarousel(u);
+  if (["icon", "social", "frame"].includes(a)) {
+    const key = { ...selKey }, ex = L()[key.cid]?.extra?.[key.label.slice(2)];
+    if (!ex) return;
+    let ok = false;
+    if (a === "icon") { const ic = await chooseIcon(ex.icon); if (ic) { ex.icon = ic; ok = true; } }
+    if (a === "social") ok = await editSocial(ex);
+    if (a === "frame") ok = await editFrame(ex, u.matches(".x-video") ? "video" : /docs\.google\.com\/forms/.test(ex.url || "") ? "form" : "embed");
+    if (!ok) return;
+    save();
+    await C.rerender();
+    const n = document.querySelector(`[data-free="${key.cid}"] [data-u="${key.label}"]`);
+    if (n) select(n);
+    return;
+  }
   if (a === "copy-style") return copyStyle(u);
   if (a === "paste-style") return pasteStyle(u);
   if (a === "align") { alignOpen = !alignOpen; draw(); return; }
@@ -313,7 +352,9 @@ async function onBarClick(e) {
   if (a === "delete") return remove(u);
 }
 
+function onBarChange(e) { if (e.target.dataset.size === "lay") { onBarInput(e); bar.dataset.key = ""; draw(); } }
 function onBarInput(e) {
+  if (e.type === "input" && e.target.tagName === "SELECT") return;
   const u = sel;
   if (!u) return;
   if (e.target.dataset.crop === "zoom") {
@@ -328,7 +369,8 @@ function onBarInput(e) {
   const li = listInfo(u);
   const f = li ? li.f : u.dataset.f;
   const key = li ? `${li.listKey}__style` : `${u.dataset.k}__style`;
-  const next = { ...(C.getPath(A.files[f], key) || {}), [s]: +e.target.value };
+  const next = { ...(C.getPath(A.files[f], key) || {}), [s]: s === "lay" ? e.target.value : +e.target.value };
+  if (next.lay === "") delete next.lay;
   C.setPath(A.files[f], key, next);
   C.touch(f, `size:${f}:${key}`);
   const target = li ? u.closest("[data-t=imgs]") : u;
@@ -437,6 +479,7 @@ function closeGap(u) {
 }
 
 async function remove(u) {
+  if (locked(u)) return C.toast("🔒 האלמנט נעול. כדי למחוק, קודם משחררים אותו ב-🔓");
   const label = u.dataset.u, cid = cidOf(u);
   closeGap(u);
   if (label.startsWith("x-")) { // an element added in the editor: really delete it
@@ -472,11 +515,25 @@ async function remove(u) {
   C.toast(`${uLabel(label)} הוסתר/ה. אפשר להחזיר מהכפתור "מוסתרים" של האזור.`);
 }
 
+async function removeAll() {
+  const list = members();
+  if (list.some(locked)) return C.toast("🔒 יש ביניהם אלמנט נעול");
+  if (!await C.confirmBox(`למחוק ${list.length} אלמנטים?<br><small>אפשר להחזיר עם ↶ בטל.</small>`, "מחיקה", true)) return;
+  for (const u of list) {
+    const cid = cidOf(u), a = L()[stableCid(fzOf(u))] ||= {};
+    if (u.dataset.u.startsWith("x-")) { delete a.extra?.[u.dataset.u.slice(2)]; delete a.items?.[u.dataset.u]; }
+    else (a.items ||= {})[u.dataset.u] = { ...(a.items[u.dataset.u] || {}), hide: true };
+  }
+  deselect();
+  save();
+  await C.rerender();
+}
+
 /* ---------- dragging: move, resize, area height, crop ---------- */
 
 function onImgDown(e) {
   if (e.target.closest?.(".x-car-btn")) return;
-  const img = e.target.closest?.("img[data-u].ed-img, .x-shape[data-u], .x-car[data-u]");
+  const img = e.target.closest?.("img[data-u].ed-img, .x-shape[data-u], .x-car[data-u], .x-icon[data-u], .x-social[data-u], .x-video[data-u], .x-embed[data-u]");
   if (!img || e.button !== 0) return;
   if (mode === "crop" && sel === img) return; // handled by the frame
   if (!desk()) return;
@@ -497,6 +554,13 @@ function onBoxDown(e) {
 function drag(e, u, kind, onTap) {
   const fz = fzOf(u);
   if (!fz) return;
+  if (locked(u) || members().some(locked) && u === sel && kind === "move") {
+    const x0 = e.clientX, y0 = e.clientY;
+    const mv = ev => { if (Math.abs(ev.clientX - x0) + Math.abs(ev.clientY - y0) > 6) { removeEventListener("pointermove", mv); C.toast("🔒 האלמנט נעול. לשחרור: 🔓 בסרגל שלו"); } };
+    addEventListener("pointermove", mv);
+    addEventListener("pointerup", () => { removeEventListener("pointermove", mv); onTap?.(); }, { once: true });
+    return;
+  }
   const sx = e.clientX, sy = e.clientY;
   let started = false, base = null, s = 1, guides = [], others = [];
   const move = ev => {
@@ -515,6 +579,10 @@ function drag(e, u, kind, onTap) {
     if (kind === "move") {
       let nx = base.x + mx, ny = base.y + my;
       [nx, ny, guides] = snap(fz, u, nx, ny, base.w, u.offsetHeight, s);
+      if (gridOn()) { // the grid: whole steps, unless already lined up with something
+        if (!guides.some(g => g.v)) nx = Math.round(nx / GRID) * GRID;
+        if (!guides.some(g => !g.v)) ny = Math.round(ny / GRID) * GRID;
+      }
       it.x = round(nx); it.y = round(ny);
       for (const g of others) { // the other picked elements move by the same amount
         const gi = itemOf(g.o);
@@ -536,6 +604,7 @@ function drag(e, u, kind, onTap) {
         cy = (kind.includes("n") ? -1 : 1) * (hh - base.h) / 2;
       }
       const ccx = base.x + base.w / 2 + cx * cos - cy * sin, ccy = base.y + base.h / 2 + cx * sin + cy * cos;
+      if (gridOn()) { w = Math.round(w / GRID) * GRID || GRID; hh = Math.round(hh / GRID) * GRID || GRID; }
       it.w = round(w);
       if (sized(u)) it.h = round(hh);
       it.x = round(ccx - w / 2);
@@ -629,6 +698,9 @@ function onWheel(e) {
 }
 
 function onKey(e) {
+  const ae0 = document.activeElement;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === "KeyV" && elClip()?.length
+    && !(ae0 && (ae0.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(ae0.tagName)))) { e.preventDefault(); return pasteElement(); }
   if (!sel) return;
   const ae = document.activeElement;
   const typing = ae && (ae.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName));
@@ -649,9 +721,10 @@ function onKey(e) {
     return e.code === "KeyC" ? copyStyle(sel) : pasteStyle(sel);
   }
   if (typing) return;
-  if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); return remove(sel); }
+  if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); return group.size ? removeAll() : remove(sel); }
   const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-  if (arrows[e.key] && isFree(sel)) {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !field && e.code === "KeyC" && !getSelection().toString()) { e.preventDefault(); return copyElement(sel); }
+  if (arrows[e.key] && isFree(sel) && !members().some(locked)) {
     e.preventDefault();
     const [dx, dy] = arrows[e.key], step = e.shiftKey ? 10 : 1;
     for (const u of members()) {
@@ -673,6 +746,7 @@ const PAGE_PART = { "home-hero": "אזור הלוגו", "home-band": "הפס ה�
 function partName(el) {
   const id = el.dataset.sec || "";
   if (PAGE_PART[id]) return PAGE_PART[id];
+  if (el.dataset.added) { const t0 = el.querySelector("h1,h2,h3,p")?.textContent.trim(); return t0 ? `אזור: "${t0.slice(0, 20)}"` : "אזור חדש"; }
   const t = el.querySelector("h1,h2,.quote,p")?.textContent.trim();
   return t ? `"${t.slice(0, 28)}${t.length > 28 ? "…" : ""}"` : "אזור";
 }
@@ -688,7 +762,9 @@ function decorateSections() {
     k.insertAdjacentHTML("beforeend", `<div class="ed-sec-bar" contenteditable="false" dir="rtl" data-sec-of="${escH(k.dataset.sec)}">
       <span>${escH(partName(k))}</span>
       <button type="button" data-sec="up" title="להזיז את כל האזור למעלה">▲</button><button type="button" data-sec="down" title="להזיז את כל האזור למטה">▼</button>
-      <button type="button" data-sec="hide" title="להסתיר את כל האזור (אפשר להחזיר)">🗑 הסתרת האזור</button></div>`);
+      <button type="button" data-sec="add" title="אזור חדש מתחת לזה: ריק, בטורים, או תמונה ליד טקסט">＋ אזור</button>
+      ${k.dataset.added ? `<button type="button" data-sec="del" title="מחיקת האזור שהוספתם">🗑 מחיקת האזור</button>`
+        : `<button type="button" data-sec="hide" title="להסתיר את כל האזור (אפשר להחזיר)">🗑 הסתרת האזור</button>`}</div>`);
   }
   const hidden = parts.filter(k => k.hidden);
   if (hidden.length) main.insertAdjacentHTML("beforeend", `<div class="ed-sec-hidden" contenteditable="false" dir="rtl"><b>אזורים מוסתרים בעמוד:</b>
@@ -710,6 +786,19 @@ async function onSectionClick(e) {
   }
   const id = b.closest(".ed-sec-bar").dataset.secOf;
   const ids = [...main.children].filter(k => k.dataset.sec).map(k => k.dataset.sec);
+  if (b.dataset.sec === "add") return addSection(id);
+  if (b.dataset.sec === "del") {
+    if (!await C.confirmBox("למחוק את האזור הזה וכל מה שבתוכו?<br><small>אפשר להחזיר עם ↶ בטל.</small>", "מחיקה", true)) return;
+    const ad = (P.added || []).find(x => `sec-${x.id}` === id);
+    P.added = (P.added || []).filter(x => x !== ad);
+    if (!P.added.length) delete P.added;
+    if (P.order) P.order = P.order.filter(x => x !== id);
+    delete L()[id];
+    if (ad && A.files.theme?.sections?.[`sec_${ad.id}`]) { delete A.files.theme.sections[`sec_${ad.id}`]; C.touch("theme"); }
+    deselect();
+    save();
+    return C.rerender();
+  }
   if (b.dataset.sec === "hide") {
     (P.hide ||= []).push(id);
     deselect();
@@ -730,6 +819,44 @@ async function onSectionClick(e) {
   document.querySelector(`#main > [data-sec="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
 }
 
+// A new area below another one, with a ready layout to start from.
+const SEC_LAYOUTS = [["empty", "ריק"], ["title", "כותרת וטקסט"], ["cols2", "2 טורים"], ["cols3", "3 טורים"], ["imgText", "תמונה ליד טקסט"]];
+async function addSection(afterId) {
+  let lay = null;
+  await C.modal({
+    title: "＋ אזור חדש",
+    body: `<p class="ed-small">האזור נוסף מתחת לאזור הזה, עם רקע משלו (🎨 בפינה שלו). אחר כך מוסיפים לו הכל עם ＋ הוספה.</p>
+      <div class="ed-kinds">${SEC_LAYOUTS.map(([k, l]) => `<button type="button" data-lay="${k}">${l}</button>`).join("")}</div>`,
+    buttons: [{ label: "ביטול", value: null }],
+    onOpen: m => m.addEventListener("click", e => { const b = e.target.closest("[data-lay]"); if (b) { lay = b.dataset.lay; m.querySelector(".ed-modal-btns button").click(); } }),
+  });
+  if (!lay) return;
+  const sid = newId().slice(0, 8), cid = `sec-${sid}`;
+  const P = L()[A.pageKey()] ||= {};
+  (P.added ||= []).push({ id: sid, after: afterId });
+  if (P.order) { const i = P.order.indexOf(afterId); P.order.splice(i < 0 ? P.order.length : i + 1, 0, cid); }
+  const W = 1100, txt = (h, extra = {}) => ({ type: "html", html: h, ...extra });
+  const a = L()[cid] = { free: true, W, H: 220, items: {}, extra: {} };
+  const put = (k, ex, it) => { a.extra[k] = ex; a.items[`x-${k}`] = it; };
+  const para = "<p>כתבו כאן טקסט.</p>";
+  if (lay === "title" || lay === "cols2" || lay === "cols3") put("h", txt("כותרת", { kind: "text", tag: "h2", cls: "" }), { x: 0, y: 0, w: W });
+  const top = lay === "empty" || lay === "imgText" ? 0 : 70;
+  if (lay === "title") put("p", txt(para), { x: 150, y: top, w: 800 });
+  if (lay === "cols2") [0, 1].forEach(i => put(`c${i}`, txt(para), { x: i ? 590 : 0, y: top, w: 510 }));
+  if (lay === "cols3") [0, 1, 2].forEach(i => put(`c${i}`, txt(para), { x: i * 380, y: top, w: 340 }));
+  if (lay === "imgText") {
+    const pth = await C.pickImage({ maxW: 2000 });
+    if (pth) { const { w: iw, h: ih } = C.lastPick(); put("i", { type: "img", src: pth }, { x: 560, y: 0, w: 540, h: Math.round(540 * ih / iw) }); a.H = Math.max(220, Math.round(540 * ih / iw)); }
+    put("p", txt("<h3>כותרת</h3>" + para), { x: 0, y: 20, w: 500 });
+  }
+  if (lay !== "imgText") a.H = lay === "empty" ? 200 : 240;
+  if (!desk()) delete a.free;
+  save();
+  await C.rerender();
+  document.querySelector(`#main > [data-sec="${CSS.escape(cid)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+  C.toast("נוסף אזור חדש");
+}
+
 function decorateAreas() {
   decorateSections();
   document.querySelectorAll(".fz").forEach(fz => {
@@ -745,8 +872,7 @@ function decorateAreas() {
       <button type="button" data-fz="text" title="הוספת תיבת טקסט לאזור">＋ טקסט</button>
       <button type="button" data-fz="img" title="הוספת תמונה לאזור">＋ תמונה</button>
       <button type="button" data-fz="button" title="הוספת כפתור עם קישור">＋ כפתור</button>
-      <button type="button" data-fz="shape" title="עיגול, מרובע ועוד – לקישוט ולרקע מאחורי דברים">＋ צורה</button>
-      <button type="button" data-fz="carousel" title="פס תמונות שזז כשמעבירים עליו את העכבר">＋ גלריה נגללת</button>
+      <button type="button" data-fz="more" title="צורה, גלריה נגללת, קו מפריד, סמל, רשתות חברתיות, וידאו, טופס, הטמעה">＋ עוד…</button>
       ${on ? `<button type="button" data-fz="reset" title="חזרה לסידור הרגיל של האזור">↺ סידור מקורי</button>` : ""}
       ${hidden ? `<button type="button" data-fz="hidden">👁 מוסתרים (${hidden})</button>` : ""}
     </div>`);
@@ -766,6 +892,7 @@ async function onAreaBarClick(e) {
     return;
   }
   if (act === "hidden") return showHidden(fz);
+  if (act === "more") { const ty = await chooseKind(); return ty && addElement(fz, ty); }
   return addElement(fz, act);
 }
 
@@ -789,8 +916,84 @@ async function showHidden(fz) {
   decorateAreas();
 }
 
+// What can be added
+const KINDS = [["text", "✎ טקסט"], ["img", "🖼 תמונה"], ["button", "🔘 כפתור"], ["shape", "● צורה"], ["carousel", "🎞 גלריה נגללת"],
+  ["divider", "━ קו מפריד"], ["icon", "★ סמל"], ["social", "📱 רשתות חברתיות"], ["video", "▶ וידאו מיוטיוב"], ["form", "📝 טופס"], ["embed", "⧉ הטמעה (אתר / קוד)"]];
+export async function chooseKind() {
+  return C.modal({
+    title: "＋ הוספה",
+    body: `<p class="ed-small">האלמנט החדש נכנס לאזור של האלמנט שבחרתם – ואם לא בחרתם, לאזור שבאמצע המסך. אחר כך גוררים אותו לאן שרוצים.</p>
+      <div class="ed-kinds">${elClip()?.length ? `<button type="button" data-kind="paste" class="ed-paste">📥 הדבקת מה שהועתק</button>` : ""}${KINDS.map(([k, l]) => `<button type="button" data-kind="${k}">${l}</button>`).join("")}</div>`,
+    buttons: [{ label: "ביטול", value: null }],
+    onOpen: m => m.addEventListener("click", e => {
+      const b = e.target.closest("[data-kind]");
+      if (b) { m.querySelector(".ed-modal-btns button").dispatchEvent(new Event("pick")); m._pick = b.dataset.kind; m.querySelector(".ed-modal-btns button").click(); }
+    }),
+  }).then(v => v ?? lastKind());
+}
+let kindPicked = null;
+const lastKind = () => { const k = kindPicked; kindPicked = null; return k; };
+document.addEventListener("click", e => { const b = e.target.closest?.(".ed-kinds [data-kind]"); if (b) kindPicked = b.dataset.kind; }, true);
+
+// picking an icon
+async function chooseIcon(current) {
+  const names = Object.keys(A.ICONS).filter(n => !["facebook", "instagram", "whatsapp", "youtube", "tiktok", "telegram", "x"].includes(n));
+  let picked = null;
+  await C.modal({
+    title: "★ בחירת סמל",
+    body: `<div class="ed-icons">${[...names, "facebook", "instagram", "whatsapp", "youtube", "tiktok", "telegram", "x"].map(n =>
+      `<button type="button" data-icon="${n}" class="${n === current ? "on" : ""}" title="${n}"><svg viewBox="0 0 24 24"><path d="${A.ICONS[n]}"/></svg></button>`).join("")}</div>`,
+    buttons: [{ label: "ביטול", value: null }],
+    onOpen: m => m.addEventListener("click", e => {
+      const b = e.target.closest("[data-icon]");
+      if (b) { picked = b.dataset.icon; m.querySelector(".ed-modal-btns button").click(); }
+    }),
+  });
+  return picked;
+}
+// links of the social icons
+async function editSocial(ex) {
+  const nets = Object.keys(A.SOCIAL);
+  const cur = Object.fromEntries((ex.nets || []).map(n => [n.n, n.url]));
+  const v = await C.modal({
+    title: "📱 רשתות חברתיות", wide: true,
+    body: `<div class="ed-form">${nets.map(n => `<label>${A.SOCIAL[n][0]} <input data-net="${n}" dir="ltr" value="${escH(cur[n] || "")}" placeholder="${n === "mail" ? "כתובת מייל" : n === "whatsapp" ? "https://wa.me/972…" : "https://…"}"></label>`).join("")}</div>
+      <p class="ed-small">רק רשתות עם קישור מוצגות. הסדר כאן הוא הסדר באתר.</p>`,
+    buttons: [{ label: "ביטול", value: null }, { label: "שמירה", primary: true,
+      value: m => [...m.querySelectorAll("[data-net]")].map(i => ({ n: i.dataset.net, url: i.value.trim() })).filter(x => x.url) }],
+  });
+  if (!v) return false;
+  ex.nets = v.map(x => ({ n: x.n, url: x.n === "mail" ? x.url : C.fixUrl(x.url) }));
+  return true;
+}
+// address of a video / an outside page
+async function editFrame(ex, kind) {
+  const video = kind === "video", form = kind === "form";
+  const v = await C.modal({
+    title: video ? "▶ וידאו" : form ? "📝 טופס" : "⧉ הטמעה", wide: true,
+    body: video ? `<div class="ed-form"><label>קישור לסרטון ביוטיוב (או Vimeo) <input data-n="url" dir="ltr" value="${escH(ex.url || "")}" placeholder="https://www.youtube.com/watch?v=…"></label></div>
+        <p class="ed-small">מעתיקים את הכתובת מהדפדפן או מכפתור "שיתוף" ביוטיוב.</p>`
+      : form ? `<div class="ed-form"><label>קישור לטופס Google <input data-n="url" dir="ltr" value="${escH(ex.url || "")}" placeholder="https://docs.google.com/forms/…"></label></div>
+        <p class="ed-small">טופס יצירת קשר או הרשמה: יוצרים טופס ב-<b>Google Forms</b> (forms.new), לוחצים "שליחה" ← 🔗 ומעתיקים את הקישור לכאן. התשובות נשמרות אצלכן ב-Google Forms, ואפשר לקבל עליהן מייל.</p>`
+      : `<div class="ed-form"><label>קישור לדף שיוצג באתר (מפה, יומן, טופס…) <input data-n="url" dir="ltr" value="${escH(ex.url || "")}" placeholder="https://…"></label>
+        <label>או קוד הטמעה (HTML) <textarea data-n="code" dir="ltr" rows="5" placeholder="<iframe …></iframe>">${escH(ex.code || "")}</textarea></label></div>
+        <p class="ed-small">קוד מוצג בתוך מסגרת נפרדת, כך שהוא לא יכול לשבש את שאר האתר. כתובת צריכה להתחיל ב-https.</p>`,
+    buttons: [{ label: "ביטול", value: null }, { label: "שמירה", primary: true,
+      value: m => ({ url: m.querySelector("[data-n=url]").value.trim(), code: m.querySelector("[data-n=code]")?.value.trim() || "" }) }],
+  });
+  if (!v) return false;
+  if (video && v.url && !A.videoSrc(v.url)) { C.toast("זה לא נראה כמו קישור לסרטון ביוטיוב או Vimeo", "error"); return false; }
+  if (!video && v.url && !A.embedSrc(v.url)) { C.toast("הכתובת צריכה להתחיל ב-https://", "error"); return false; }
+  // a pasted <iframe src="…"> becomes just its address
+  const m = v.code.match(/^<iframe[^>]*\ssrc="(https:[^"]+)"[^>]*>\s*<\/iframe>$/i);
+  ex.url = v.url || (m ? m[1].replace(/&amp;/g, "&") : "");
+  if (ex.url || !v.code || m) delete ex.code; else ex.code = v.code;
+  return true;
+}
+
 async function addElement(fz, type) {
   if (!desk()) return C.toast("הוספת אלמנטים חופשיים עובדת במסך של מחשב.");
+  if (type === "paste") return pasteElement(fz);
   let shape = null;
   if (type === "shape") {
     shape = await C.modal({
@@ -811,7 +1014,17 @@ async function addElement(fz, type) {
   // don't drop it right on top of an element added a moment ago
   const taken = Object.entries(a.items).filter(([k, it]) => k.startsWith("x-") && it.y != null).map(([, it]) => it.y);
   while (taken.some(v => Math.abs(v - y) < 30)) y += 60;
-  if (type === "carousel") {
+  if (["icon", "social", "video", "form", "embed", "divider"].includes(type)) {
+    const ex = { type: { form: "embed", divider: "shape" }[type] || type };
+    if (type === "icon") { const ic = await chooseIcon(); if (!ic) return; ex.icon = ic; }
+    if (type === "social") ex.nets = A.files.site?.facebook_url ? [{ n: "facebook", url: A.files.site.facebook_url }] : [];
+    if (type === "social" && !await editSocial(ex)) return;
+    if (["video", "form", "embed"].includes(type) && !await editFrame(ex, type)) return;
+    if (type === "divider") ex.shape = "line";
+    const size = { icon: [80, 80], social: [300, 44], video: [640, 360], form: [640, 760], embed: [640, 450], divider: [Math.min(a.W, 900), 3] }[type];
+    a.extra[id] = ex;
+    a.items[`x-${id}`] = { x: round((a.W - size[0]) / 2), y, w: size[0], h: size[1], ...(type === "divider" ? { box: { fill: "#8d0f5b" } } : {}) };
+  } else if (type === "carousel") {
     const p = await C.pickImage({ maxW: 1600 });
     if (!p) return;
     const w = round(Math.min(a.W, 1000));
@@ -916,9 +1129,17 @@ async function editCarousel(u) {
     title: "🖼 תמונות הגלריה הנגללת", wide: true,
     body: `<div class="ed-car-list">${list()}</div>
       <button type="button" data-ci="add" class="ed-primary">＋ הוספת תמונה</button>
+      <div class="ed-car-opts">
+        <label>תנועה לבד <select data-co="auto"><option value="">בלי – רק בעכבר ובחצים</option><option value="slow"${ex.auto === "slow" ? " selected" : ""}>פס רץ איטי</option><option value="fast"${ex.auto === "fast" ? " selected" : ""}>פס רץ מהיר</option></select></label>
+        <label class="ed-check"><input type="checkbox" data-co="lb" ${ex.lb === false ? "" : "checked"}> תמונה נפתחת על כל המסך בלחיצה</label>
+      </div>
       <p class="ed-small">מבקרים מזיזים את הפס כשהעכבר קרוב לקצה שלו, בחצים, או בהחלקה באצבע בטלפון. את הגובה והרוחב משנים בריבועים שבצדדים.</p>`,
     buttons: [{ label: "סיום", value: true, primary: true }],
-    onOpen: m => m.addEventListener("click", async e => {
+    onOpen: m => m.addEventListener("change", e => {
+      const o = e.target.dataset.co;
+      if (o === "auto") { if (e.target.value) ex.auto = e.target.value; else delete ex.auto; save(); }
+      if (o === "lb") { if (e.target.checked) delete ex.lb; else ex.lb = false; save(); }
+    }) || m.addEventListener("click", async e => {
       const b = e.target.closest("[data-ci]");
       if (!b) return;
       const i = +b.dataset.i, imgs = ex.images;
@@ -1009,6 +1230,7 @@ async function pasteStyle(u) {
 /* ---------- turning (rotation) ---------- */
 
 function turn(e, u) {
+  if (locked(u)) return C.toast("🔒 האלמנט נעול");
   const fz = fzOf(u);
   if (!makeFree(fz)) return;
   const r = freeRect(u), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
@@ -1072,6 +1294,7 @@ function onShiftPick(e) {
   const stop = ev => { ev.preventDefault(); ev.stopImmediatePropagation(); };
   addEventListener("mousedown", stop, { capture: true, once: true });
   addEventListener("click", stop, { capture: true, once: true });
+  setTimeout(() => { removeEventListener("mousedown", stop, { capture: true }); removeEventListener("click", stop, { capture: true }); }, 500);
   if (group.has(u)) group.delete(u); else group.add(u);
   document.activeElement?.blur?.();
   markGroup();
@@ -1112,6 +1335,190 @@ function align(kind) {
 
 /* ---------- duplicate ---------- */
 
+// Any element as an "added element" definition (to copy it, or to paste it elsewhere).
+function extraOf(u) {
+  const a = L()[cidOf(u)] || {};
+  const src = A.files[u.dataset.f], k = u.dataset.k;
+  const own = u.dataset.u.startsWith("x-") ? a.extra?.[u.dataset.u.slice(2)] : null;
+  if (own) return JSON.parse(JSON.stringify(own));
+  if (u.tagName === "IMG") return { type: "img", src: C.getPath(src, k) };
+  const plain = u.dataset.t === "text";
+  const x = { type: "html", html: C.getPath(src, k) ?? (plain ? u.innerText.trim() : u.innerHTML) };
+  if (plain) { x.kind = "text"; x.tag = u.tagName.toLowerCase(); }
+  x.cls = [...u.classList].filter(c => !c.startsWith("ed-") && c !== "x-text").join(" ");
+  const st = C.getPath(src, `${k}__style`);
+  if (st) x.html__style = JSON.parse(JSON.stringify(st));
+  return x;
+}
+
+/* ---------- copy an element, paste it in any area of any page ---------- */
+
+const ELCLIP = "aspamia.elclip";
+const elClip = () => { try { return JSON.parse(localStorage.getItem(ELCLIP)); } catch { return null; } };
+function copyElement(u) {
+  const its = members().map(m => {
+    const it = JSON.parse(JSON.stringify(peekItem(m)));
+    delete it.hide; delete it.m; delete it.g; delete it.lock;
+    if (it.w == null) it.w = Math.round(m.offsetWidth / scaleOf(fzOf(m)));
+    if (sized(m) && it.h == null) it.h = Math.round(m.offsetHeight / scaleOf(fzOf(m)));
+    return { ex: extraOf(m), it };
+  });
+  localStorage.setItem(ELCLIP, JSON.stringify(its));
+  draw();
+  C.toast(`${its.length > 1 ? `${its.length} אלמנטים הועתקו` : "האלמנט הועתק"}. אפשר להדביק בכל עמוד: Ctrl+V, או ＋ הוספה ← 📥 הדבקה.`);
+}
+export async function pasteElement(fz) {
+  const clip = elClip();
+  if (!clip?.length) return C.toast("עוד לא הועתק אלמנט");
+  fz ||= sel ? fzOf(sel) : pickArea();
+  if (!fz) return C.toast("אין בעמוד הזה אזור שאפשר להדביק אליו");
+  const cid = stableCid(fz);
+  if (!makeFree(fz)) return;
+  const a = areaOf(cid);
+  a.extra ||= {};
+  a.items ||= {};
+  const s = scaleOf(fz), r = fz.getBoundingClientRect();
+  const y0 = Math.max(0, Math.min((innerHeight / 2 - r.top) / s - 40, (a.H || 200) - 40));
+  const top = Math.min(...clip.map(c => +c.it.y || 0)), left = Math.min(...clip.map(c => +c.it.x || 0));
+  const right = Math.max(...clip.map(c => (+c.it.x || 0) + (+c.it.w || 0)));
+  const dx = (a.W - (right - left)) / 2 - left;
+  let z = Math.max(...Object.values(a.items).map(o => +o.z || 1), 1);
+  const g = clip.length > 1 ? newId() : null, labels = [];
+  for (const c of clip) {
+    const id = newId();
+    a.extra[id] = c.ex;
+    a.items[`x-${id}`] = { ...c.it, x: round((+c.it.x || 0) + dx), y: round(y0 + (+c.it.y || 0) - top), z: ++z, ...(g ? { g } : {}) };
+    labels.push(`x-${id}`);
+  }
+  save();
+  selKey = { cid, label: labels[0] };
+  await C.rerender();
+  const n = document.querySelector(`[data-free="${cid}"] [data-u="${labels[0]}"]`);
+  if (n) select(n);
+  C.toast("הודבק – גררו למקום");
+}
+function pickArea() {
+  const mid = innerHeight / 2;
+  const all = [...document.querySelectorAll("#main .fz")].filter(f => !f.closest("[hidden]"));
+  return all.find(f => { const r = f.parentElement.getBoundingClientRect(); return r.top <= mid && r.bottom >= mid; })
+    || all.sort((x, y) => Math.abs(x.parentElement.getBoundingClientRect().top - mid) - Math.abs(y.parentElement.getBoundingClientRect().top - mid))[0];
+}
+
+const GRID = 10;
+const gridOn = () => localStorage.getItem("aspamia.grid") === "1";
+export function toggleGrid() {
+  localStorage.setItem("aspamia.grid", gridOn() ? "0" : "1");
+  document.body.classList.toggle("ed-grid", gridOn());
+  C.toast(gridOn() ? "▦ רשת מופעלת: הזזה ושינוי גודל בקפיצות של 10" : "הרשת כבויה");
+  return gridOn();
+}
+
+/* ---------- list of everything on the page (layers) ---------- */
+
+let layersOpen = false;
+export function toggleLayers() { layersOpen = !layersOpen; refreshLayers(); }
+function unitName(u) {
+  if (isShape(u)) return `${SHAPE_ICON[u.dataset.shape] || "●"} צורה`;
+  if (isCar(u)) return "🎞 גלריה נגללת";
+  if (u.matches(".x-icon")) return "★ סמל";
+  if (u.matches(".x-social")) return "📱 רשתות חברתיות";
+  if (u.matches(".x-video")) return "▶ וידאו";
+  if (u.matches(".x-embed")) return "⧉ הטמעה";
+  if (u.tagName === "IMG") return `🖼 ${uLabel(u.dataset.u).startsWith("תמונה") ? uLabel(u.dataset.u) : "תמונה"}`;
+  const txt = u.textContent.trim().replace(/\s+/g, " ");
+  return `✎ ${txt ? `"${txt.slice(0, 26)}${txt.length > 26 ? "…" : ""}"` : uLabel(u.dataset.u)}`;
+}
+function refreshLayers() {
+  let pane = document.getElementById("ed-layers");
+  if (!layersOpen) { pane?.remove(); return; }
+  if (!pane) {
+    pane = C.h(`<aside id="ed-layers" dir="rtl"></aside>`);
+    document.body.append(pane);
+    pane.addEventListener("click", onLayersClick);
+  }
+  const main = document.getElementById("main");
+  const parts = [...main.children].filter(k => k.dataset.sec);
+  const zOf = o => { const z = peekItem(o).z; return z == null || z === "" ? 1 : +z; };
+  pane.innerHTML = `<div class="ed-ly-head"><b>☰ שכבות בעמוד</b><button type="button" data-ly="close" title="סגירה">✕</button></div>
+    <p class="ed-small">למעלה ברשימה = מעל. לחיצה בוחרת.</p>` + parts.map(k => {
+    const units = [...k.querySelectorAll("[data-u]")].filter(u => u.closest(".fz"));
+    const sorted = units.map((u, i) => ({ u, i })).sort((a, b) => zOf(b.u) - zOf(a.u) || b.i - a.i).map(x => x.u);
+    return `<div class="ed-ly-sec${k.hidden ? " off" : ""}"><div class="ed-ly-sec-h">${escH(partName(k))}${k.hidden ? " (מוסתר)" : ""}</div>${sorted.map(u => {
+      const it = peekItem(u), id = `${cidOf(u)}|${u.dataset.u}`;
+      return `<div class="ed-ly-row${u === sel || group.has(u) ? " on" : ""}${it.hide ? " off" : ""}" data-ly-id="${escH(id)}">
+        <span data-ly="pick">${escH(unitName(u))}</span>
+        <button type="button" data-ly="up" title="שכבה מעל">▲</button><button type="button" data-ly="down" title="שכבה מתחת">▼</button>
+        <button type="button" data-ly="hide" title="${it.hide ? "להציג" : "להסתיר"}">${it.hide ? "🙈" : "👁"}</button>
+        <button type="button" data-ly="lock" title="${it.lock ? "לשחרר" : "לנעול"}">${it.lock ? "🔒" : "🔓"}</button></div>`;
+    }).join("")}</div>`;
+  }).join("");
+}
+async function onLayersClick(e) {
+  const b = e.target.closest("[data-ly]");
+  if (!b) return;
+  if (b.dataset.ly === "close") { layersOpen = false; return refreshLayers(); }
+  const [cid, label] = b.closest("[data-ly-id]").dataset.lyId.split("|");
+  const u = document.querySelector(`[data-free="${CSS.escape(cid)}"] [data-u="${CSS.escape(label)}"]`);
+  if (!u) return;
+  const act = b.dataset.ly;
+  if (act === "pick") { if (!u.hidden) { u.scrollIntoView({ block: "center", behavior: "smooth" }); select(u); } return; }
+  if (act === "lock") { const it = itemOf(u); if (it.lock) delete it.lock; else it.lock = true; save(); draw(); return refreshLayers(); }
+  if (act === "hide") {
+    const it = itemOf(u);
+    if (it.hide) delete it.hide; else { it.hide = true; if (sel === u) deselect(); }
+    save();
+    A.applyLayout(fzOf(u).parentElement);
+    decorateAreas();
+    return refreshLayers();
+  }
+  // one layer up / down inside its area
+  const fz = fzOf(u);
+  if (!makeFree(fz)) return;
+  const units = [...fz.querySelectorAll("[data-u]")].filter(o => o.closest(".fz") === fz);
+  const zOf = o => { const z = peekItem(o).z; return z == null || z === "" ? 1 : +z; };
+  const order = units.map((o, i) => ({ o, i })).sort((a, b) => zOf(a.o) - zOf(b.o) || a.i - b.i).map(x => x.o);
+  const i = order.indexOf(u), j = i + (act === "up" ? 1 : -1);
+  if (j < 0 || j >= order.length) return;
+  [order[i], order[j]] = [order[j], order[i]];
+  order.forEach((o, n) => { itemOf(o).z = n + 1; });
+  A.applyLayout(fz.parentElement);
+  save();
+  refreshLayers();
+}
+
+/* ---------- lock, group ---------- */
+
+const locked = u => !!peekItem(u).lock;
+function toggleLock(u) {
+  const it = itemOf(stableCid(fzOf(u)) && u);
+  if (it.lock) delete it.lock; else it.lock = true;
+  save();
+  draw();
+  refreshLayers();
+  C.toast(it.lock ? "🔒 האלמנט נעול: אי אפשר להזיז, לשנות גודל או למחוק אותו בטעות" : "🔓 האלמנט שוחרר");
+}
+function groupOf(u) {
+  const g = peekItem(u).g;
+  if (!g) return [];
+  const fz = fzOf(u);
+  return [...fz.querySelectorAll("[data-u]")].filter(o => o !== u && o.closest(".fz") === fz && !o.hidden && peekItem(o).g === g);
+}
+function makeGroup() {
+  const g = newId();
+  for (const m of members()) itemOf(m).g = g;
+  save();
+  draw();
+  C.toast("🔗 קובצו לקבוצה: לחיצה על אחד בוחרת את כולם, וגוררים אותם יחד");
+}
+function ungroup() {
+  for (const m of members()) delete itemOf(m).g;
+  group.clear();
+  markGroup();
+  save();
+  draw();
+  C.toast("הקבוצה פורקה");
+}
+
 async function duplicate(u) {
   if (!u) return;
   const fz = fzOf(u), cid = stableCid(fz);
@@ -1121,21 +1528,7 @@ async function duplicate(u) {
   a.items ||= {};
   const id = newId(), it = JSON.parse(JSON.stringify(peekItem(u)));
   delete it.hide; delete it.m;
-  const src = A.files[u.dataset.f], k = u.dataset.k;
-  const own = u.dataset.u.startsWith("x-") ? a.extra[u.dataset.u.slice(2)] : null;
-  if (own) {
-    a.extra[id] = JSON.parse(JSON.stringify(own));
-  } else if (u.tagName === "IMG") {
-    a.extra[id] = { type: "img", src: C.getPath(src, k) };
-  } else {
-    const plain = u.dataset.t === "text";
-    const x = { type: "html", html: C.getPath(src, k) ?? (plain ? u.innerText.trim() : u.innerHTML) };
-    if (plain) { x.kind = "text"; x.tag = u.tagName.toLowerCase(); }
-    x.cls = [...u.classList].filter(c => !c.startsWith("ed-") && c !== "x-text").join(" ");
-    const st = C.getPath(src, `${k}__style`);
-    if (st) x.html__style = JSON.parse(JSON.stringify(st));
-    a.extra[id] = x;
-  }
+  a.extra[id] = extraOf(u);
   if (free) {
     const zs = Object.values(a.items).map(o => +o.z || 1);
     Object.assign(it, { x: (+it.x || 0) + 24, y: (+it.y || 0) + 24, z: Math.max(...zs, 1) + 1 });
@@ -1221,7 +1614,10 @@ function openBox() {
       <label>דהייה אל הרקע ${seg("fade", [["", "בלי"], ["radial", "מהמרכז"], ["down", "למטה"], ["up", "למעלה"], ["side", "לצדדים"]], b0.fade || "")}</label>
       ${range("fs", "כמה דהייה", 5, 100, 5, b0.fs ?? 60)}
       ${range("blur", "שוליים מטושטשים", 0, 120, 1, b0.blur || 0)}` : ""}
-    ${!img && !shape ? `<label class="ed-check"><input type="checkbox" data-k="hasbg" ${b0.bg ? "checked" : ""}> רקע מאחורי הטקסט</label>
+    ${isIconish(u0) ? `<label class="ed-check"><input type="checkbox" data-k="hasfill" ${b0.fill ? "checked" : ""}> ${u0.matches(".x-social") ? "צבע אחד לכל הסמלים (במקום צבעי הרשתות)" : "צבע משלו"}</label>
+      <label>צבע <input type="color" data-k="fill" value="${hex(b0.fill, "#8d0f5b")}"></label>` : ""}
+    ${shape && sh === "line" ? `<label>סגנון קו ${seg("dash", [["", "רציף"], ["dash", "מקווקו"], ["dot", "נקודות"]], b0.dash || "")}</label>` : ""}
+    ${!img && !shape && !isIconish(u0) ? `<label class="ed-check"><input type="checkbox" data-k="hasbg" ${b0.bg ? "checked" : ""}> רקע מאחורי הטקסט</label>
     <div class="ed-bg-only"><label>צבע הרקע <input type="color" data-k="bg" value="${hex(b0.bg, "#ffffff")}"></label>
     ${range("bga", "אטימות הרקע", 0.1, 1, 0.05, b0.bga ?? 0.85)}</div>
     ${range("pad", "מרווח פנימי", 0, 60, 2, b0.pad ?? 16)}` : ""}
@@ -1232,6 +1628,16 @@ function openBox() {
     ${range("op", "שקיפות", 0.05, 1, 0.05, b0.op ?? 1)}
     ${desk() ? range("rot", "סיבוב (מעלות)", -180, 180, 1, +it0.rot || 0) : ""}
     ${img && it0.zoom > 1 ? `<p class="ed-small">בתמונה עם זום הצל לא מוצג.</p>` : ""}
+    ${img ? `<h4>תמונה</h4>
+      <label>צורת התמונה ${seg("mask", [["", "רגיל"], ["circle", "●"], ["heart", "♥"], ["star", "★"], ["hexagon", "⬢"], ["arch", "⌒"], ["blob", "☁"], ["diamond", "◆"]], it0.mask || "")}</label>
+      <label>פילטר ${seg("preset", [["", "בלי"], ["bw", "שחור-לבן"], ["sepia", "ספיה"], ["warm", "חם"], ["cool", "קר"], ["faded", "דהוי"], ["vivid", "חי"]], it0.flt?.preset || "")}</label>
+      ${range("fb", "בהירות", 0.5, 1.6, 0.05, it0.flt?.b ?? 1)}
+      ${range("fc", "ניגודיות", 0.5, 1.6, 0.05, it0.flt?.c ?? 1)}
+      ${range("fsat", "רוויה", 0, 2, 0.05, it0.flt?.sat ?? 1)}
+      ${listInfo(u0) || isCar(u0) ? "" : `<label class="ed-check"><input type="checkbox" data-k="lb" ${it0.lb ? "checked" : ""}> הגדלה למסך מלא בלחיצה</label>`}
+      ${listInfo(u0) ? `<label class="ed-check"><input type="checkbox" data-k="lb" ${it0.lb === false ? "" : "checked"}> נפתחת על כל המסך בלחיצה (עם חצים לשאר הגלריה)</label>` : ""}
+      <label>תיאור התמונה (לנגישות ולגוגל) <input data-k="alt" value="${escH(it0.alt ?? u0.dataset.alt0 ?? u0.alt ?? "")}" placeholder="למשל: שחקניות בתחפושות סביב שולחן"></label>` : ""}
+    ${!shape ? `<label>במעבר עכבר ${seg("hov", [["", "בלי"], ["zoom", "הגדלה"], ["lift", "הרמה"], ["bright", "הבהרה"], ["color", "צבע מאפור"], ["shadow", "מסגרת"]], it0.hov || "")}</label>` : ""}
     <div class="ed-row"><button type="button" data-x="reset">איפוס</button><button type="button" class="ed-primary" data-x="close">סיום</button></div>
   </aside>`);
   document.body.append(pane);
@@ -1241,7 +1647,7 @@ function openBox() {
     pane.querySelector(".ed-bg-only")?.toggleAttribute("hidden", !v("hasbg")?.checked);
     pane.querySelectorAll("[data-v]").forEach(o => {
       const n = o.dataset.v, x = +v(n).value;
-      o.textContent = ["op", "bga"].includes(n) ? `${Math.round(x * 100)}%` : n === "fs" ? `${x}%` : n === "rot" ? `${x}°` : `${x}`;
+      o.textContent = ["op", "bga", "fb", "fc", "fsat"].includes(n) ? `${Math.round(x * 100)}%` : n === "fs" ? `${x}%` : n === "rot" ? `${x}°` : `${x}`;
     });
   };
   showVals();
@@ -1249,6 +1655,8 @@ function openBox() {
     const u = cur();
     if (!u) return;
     const it = itemOf(u), b = {};
+    if (isIconish(u) && v("hasfill").checked) b.fill = v("fill").value;
+    if (shape && segVal("dash")) b.dash = segVal("dash");
     if (shape) {
       b.fill = v("fill").value;
       const fade = segVal("fade");
@@ -1262,6 +1670,21 @@ function openBox() {
     if (+segVal("sh")) b.sh = +segVal("sh");
     if (+v("op").value < 1) b.op = +v("op").value;
     if (Object.keys(b).length) it.box = b; else delete it.box;
+    if (img) {
+      const mask = segVal("mask"), preset = segVal("preset");
+      if (mask) it.mask = mask; else delete it.mask;
+      const flt = {};
+      if (preset) flt.preset = preset;
+      if (+v("fb").value !== 1) flt.b = +v("fb").value;
+      if (+v("fc").value !== 1) flt.c = +v("fc").value;
+      if (+v("fsat").value !== 1) flt.sat = +v("fsat").value;
+      if (Object.keys(flt).length) it.flt = flt; else delete it.flt;
+      const lb = v("lb");
+      if (lb) { if (listInfo(u)) { if (lb.checked) delete it.lb; else it.lb = false; } else if (lb.checked) it.lb = true; else delete it.lb; }
+      const alt = v("alt").value.trim();
+      if (alt && alt !== (u.dataset.alt0 || "")) it.alt = alt; else delete it.alt;
+    }
+    if (!shape) { const hv = segVal("hov"); if (hv) it.hov = hv; else delete it.hov; }
     if (v("rot")) {
       const r = +v("rot").value;
       if (r && !isFree(u)) makeFree(fzOf(u));
@@ -1290,7 +1713,7 @@ function openBox() {
     if (x === "close") pane.remove();
     if (x === "reset") {
       const u = cur();
-      if (u) { const it = itemOf(u); delete it.box; delete it.rot; if (shape) it.box = { fill: "#8d0f5b" }; A.applyUnit(u, it, isFree(u)); save(); draw(); }
+      if (u) { const it = itemOf(u); for (const k of ["box", "rot", "mask", "flt", "hov"]) delete it[k]; if (shape) it.box = { fill: "#8d0f5b" }; A.applyUnit(u, it, isFree(u)); save(); draw(); }
       pane.remove();
     }
   });

@@ -121,6 +121,7 @@ const styleStr = (A.styleStr = (s, kind) => {
   } else if (kind === "imgs") {
     if (+s.h) out.push(`--img-h:${clamp(+s.h, 80, 900)}px`);
     if (+s.w) out.push(`--img-w:${clamp(+s.w, 20, 100)}%`);
+    if (s.lay === "masonry") out.push("--masonry:1");
   }
   return out.join(";");
 });
@@ -154,7 +155,7 @@ const maxAttr = n => (A.edit ? ` data-max="${n}"` : "");
 const section = key =>
   (A.edit ? ` data-bg="${key}"` : "") + styleAttr(bgStr(getPath(A.files.theme, `sections.${key}`)));
 // Page-level areas get the sharp, screen-sized background.
-const PAGE_BG = new Set(["past_page", "page_home", "page_larp", "page_events"]);
+const PAGE_BG = { has: k => ["past_page", "page_home", "page_larp", "page_events"].includes(k) || /^page_p_/.test(k) };
 
 function applyTheme(t = {}) {
   const r = document.documentElement.style;
@@ -188,10 +189,34 @@ function extras(cid) {
       return x.src ? imgTag(x.src, x.alt || "", "x-img", B("layout", `${k}.src`, "img") + U(`x-${id}`)) : "";
     if (x.type === "carousel") {
       const imgs = arr(x.images).filter(Boolean);
-      return `<div class="x-car"${A.edit ? ` data-f="layout" data-k="${k}" data-t="carousel"` : ""}${U(`x-${id}`)}>
-        <div class="x-car-track">${imgs.map(s => `<img src="${esc(asset(s))}" alt="" loading="lazy" draggable="false">`).join("")
+      const auto = ["slow", "fast"].includes(x.auto) && imgs.length > 1;
+      const one = (s, dup) => `<img src="${esc(asset(s))}" alt="" loading="lazy" draggable="false"${x.lb === false ? "" : ` data-lb="car:${id}"`}${dup ? ' aria-hidden="true" data-dup' : ""}>`;
+      return `<div class="x-car"${auto ? ` data-auto="${x.auto}"` : ""}${A.edit ? ` data-f="layout" data-k="${k}" data-t="carousel"` : ""}${U(`x-${id}`)}>
+        <div class="x-car-track">${imgs.map(s => one(s)).join("") + (auto ? imgs.map(s => one(s, true)).join("") : "")
           || (A.edit ? `<span class="x-car-empty">גלריה נגללת – הוסיפו תמונות</span>` : "")}</div>
         <button type="button" class="x-car-btn x-car-next" aria-label="הבא">‹</button><button type="button" class="x-car-btn x-car-prev" aria-label="הקודם">›</button></div>`;
+    }
+    const ed = t => (A.edit ? ` data-f="layout" data-k="${k}" data-t="${t}"` : "");
+    if (x.type === "icon")
+      return `<div class="x-icon"${ed("icon")}${U(`x-${id}`)}>${svgIcon(ICONS[x.icon] ? x.icon : "star")}</div>`;
+    if (x.type === "social") {
+      const nets = arr(x.nets).filter(n => SOCIAL[n?.n] && (n.url || A.edit));
+      return `<div class="x-social"${x.mono ? ' data-mono' : ""}${ed("social")}${U(`x-${id}`)}>${nets.map(n => {
+        const href = n.n === "mail" && n.url && !/^mailto:/.test(n.url) ? `mailto:${n.url}` : n.url;
+        return `<a href="${esc(href || "#")}" style="--net:${SOCIAL[n.n][1]}" aria-label="${SOCIAL[n.n][0]}" title="${SOCIAL[n.n][0]}">${svgIcon(n.n)}</a>`;
+      }).join("") || (A.edit ? `<span class="x-empty">רשתות חברתיות – הוסיפו קישורים</span>` : "")}</div>`;
+    }
+    if (x.type === "video") {
+      const src = videoSrc(x.url);
+      return `<div class="x-video"${ed("video")}${U(`x-${id}`)}>${src ? `<iframe src="${esc(src)}" title="${esc(x.title || "וידאו")}" loading="lazy" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen></iframe>`
+        : A.edit ? `<span class="x-empty">וידאו – הדביקו קישור מיוטיוב</span>` : ""}${A.edit ? '<i class="x-cover"></i>' : ""}</div>`;
+    }
+    if (x.type === "embed") {
+      const src = embedSrc(x.url);
+      const frame = src ? `<iframe src="${esc(src)}" title="${esc(x.title || "תוכן מוטמע")}" loading="lazy"></iframe>`
+        : x.code ? `<iframe srcdoc="${esc(x.code)}" title="${esc(x.title || "תוכן מוטמע")}" sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox" loading="lazy"></iframe>`
+        : A.edit ? `<span class="x-empty">הטמעה – הדביקו קישור או קוד</span>` : "";
+      return `<div class="x-embed"${ed("embed")}${U(`x-${id}`)}>${frame}${A.edit ? '<i class="x-cover"></i>' : ""}</div>`;
     }
     if (x.type === "shape")
       return `<div class="x-shape" data-shape="${SHAPES.includes(x.shape) ? x.shape : "rect"}"${A.edit ? ` data-f="layout" data-k="${k}" data-t="shape"` : ""}${U(`x-${id}`)}><i></i></div>`;
@@ -204,9 +229,97 @@ function extras(cid) {
 }
 
 const UNIT_PROPS = ["--ux", "--uy", "--uw", "--uh", "--uz", "--fx", "--fy", "transform", "transform-origin", "clip-path",
-  "background-color", "border-radius", "border", "box-shadow", "opacity", "padding", "box-sizing", "--uo", "--ms", "rotate", "filter"];
+  "background-color", "border-radius", "border", "box-shadow", "opacity", "padding", "box-sizing", "--uo", "--ms", "rotate", "filter",
+  "mask-image", "mask-size", "mask-position", "mask-repeat", "--ic", "-webkit-mask-image", "-webkit-mask-size", "-webkit-mask-position", "-webkit-mask-repeat"];
 const SHADOWS = { 1: "0 4px 14px rgba(0,0,0,.28)", 2: "0 12px 34px rgba(0,0,0,.5)" };
 const SHAPES = (A.SHAPES = ["rect", "circle", "triangle", "diamond", "star", "line"]);
+// Picture masks: the picture is shown inside a shape.
+const MASK_SVG = {
+  circle: `<ellipse cx="50" cy="50" rx="50" ry="50"/>`,
+  heart: `<path d="M50 92 C20 70 2 52 2 30 C2 14 14 3 28 3 C38 3 46 9 50 18 C54 9 62 3 72 3 C86 3 98 14 98 30 C98 52 80 70 50 92Z"/>`,
+  star: `<polygon points="50,2 62,36 98,37 69,58 80,94 50,73 20,94 31,58 2,37 38,36"/>`,
+  hexagon: `<polygon points="25,3 75,3 99,50 75,97 25,97 1,50"/>`,
+  arch: `<path d="M0 100 V45 A50 45 0 0 1 100 45 V100 Z"/>`,
+  blob: `<path d="M50 3 C72 3 96 16 97 42 C98 66 84 95 54 97 C26 99 4 82 3 56 C2 30 26 3 50 3Z"/>`,
+  diamond: `<polygon points="50,0 100,50 50,100 0,50"/>`,
+};
+A.MASKS = Object.keys(MASK_SVG);
+const maskUrl = m => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="none">${MASK_SVG[m]}</svg>`)}")`;
+const FILTERS = (A.FILTERS = { // presets: grayscale, sepia, brightness, contrast, saturation
+  bw: { g: 1 }, sepia: { s: 0.85 }, warm: { s: 0.3, sat: 1.25 }, cool: { sat: 0.8, b: 1.05, hue: 15 }, faded: { c: 0.8, b: 1.1, sat: 0.7 }, vivid: { c: 1.15, sat: 1.45 },
+});
+function filterStr(f) {
+  if (!f || typeof f !== "object") return "";
+  const p = { ...(FILTERS[f.preset] || {}), ...f };
+  const out = [];
+  if (+p.g) out.push(`grayscale(${clamp(+p.g, 0, 1)})`);
+  if (+p.s) out.push(`sepia(${clamp(+p.s, 0, 1)})`);
+  if (p.b != null && +p.b !== 1) out.push(`brightness(${clamp(+p.b, 0.3, 2)})`);
+  if (p.c != null && +p.c !== 1) out.push(`contrast(${clamp(+p.c, 0.3, 2)})`);
+  if (p.sat != null && +p.sat !== 1) out.push(`saturate(${clamp(+p.sat, 0, 3)})`);
+  if (+p.hue) out.push(`hue-rotate(${clamp(+p.hue, -180, 180)}deg)`);
+  return out.join(" ");
+}
+const HOVERS = (A.HOVERS = ["zoom", "lift", "bright", "color", "shadow"]);
+
+// Icons (24×24), used by icon elements, social links and buttons.
+const ICONS = (A.ICONS = {
+  heart: "M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.6 4.5c2.1 0 3.6 1.1 4.4 2.6.8-1.5 2.3-2.6 4.4-2.6 3.6 0 5.7 3.9 4.2 7.3C19.5 16.4 12 21 12 21z",
+  star: "M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3 6.1 20.6l1.3-6.6L2.5 9.4l6.6-.8z",
+  sparkle: "M12 2l2 6.5L20.5 10 14 12l-2 7-2-7-6.5-2L10 8.5z",
+  moon: "M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z",
+  mask: "M2 7c3-1 6-1 10 1 4-2 7-2 10-1 0 6-3 10-6 10-2 0-3-2-4-2s-2 2-4 2c-3 0-6-4-6-10zm5 3.2c-1.3 0-2.2.6-2.6 1.4 1.1.6 2.6.6 3.8 0-.2-.8-.6-1.4-1.2-1.4zm10 0c-.6 0-1 .6-1.2 1.4 1.2.6 2.7.6 3.8 0-.4-.8-1.3-1.4-2.6-1.4z",
+  calendar: "M7 2h2v2h6V2h2v2h3a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3zM5 9v10h14V9zm2 2h3v3H7z",
+  clock: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm-1 3v6l5 3 1-1.7-4-2.4V7z",
+  location: "M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z",
+  ticket: "M3 6h18v4a2 2 0 0 0 0 4v4H3v-4a2 2 0 0 0 0-4zm11 2v2h2V8zm0 4v2h2v-2zm0 4v1h2v-1z",
+  users: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm8 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM1 20c0-3.9 3.6-6 8-6s8 2.1 8 6v1H1zm16.5-5.8c2.9.4 5.5 2 5.5 4.8V21h-4v-1c0-2.3-.6-4.2-1.5-5.8z",
+  music: "M9 3l12-2v14.5a3.5 3.5 0 1 1-2-3.2V5.3l-8 1.4v10.8A3.5 3.5 0 1 1 9 14.3z",
+  camera: "M9 3h6l1.5 2H20a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h3.5zm3 5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zm0 2a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z",
+  check: "M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z",
+  info: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2zm0-8h-2V7h2z",
+  arrow: "M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z",
+  link: "M10.6 13.4a1 1 0 0 0 1.4 0l4-4a3 3 0 0 0-4.2-4.2l-1.5 1.5 1.4 1.4 1.5-1.5a1 1 0 0 1 1.4 1.4l-4 4a1 1 0 0 0 0 1.4zm2.8-2.8a1 1 0 0 0-1.4 0l-4 4a3 3 0 0 0 4.2 4.2l1.5-1.5-1.4-1.4-1.5 1.5a1 1 0 0 1-1.4-1.4l4-4a1 1 0 0 0 0-1.4z",
+  globe: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.9 9h-3a15 15 0 0 0-1.3-5.6A8 8 0 0 1 18.9 11zM12 4c.9 1.2 1.8 3.6 2 7h-4c.2-3.4 1.1-5.8 2-7zM4.1 13h3a15 15 0 0 0 1.3 5.6A8 8 0 0 1 4.1 13zm3-2h-3a8 8 0 0 1 4.3-5.6A15 15 0 0 0 7.1 11zM12 20c-.9-1.2-1.8-3.6-2-7h4c-.2 3.4-1.1 5.8-2 7zm3.6-1.4a15 15 0 0 0 1.3-5.6h3a8 8 0 0 1-4.3 5.6z",
+  mail: "M3 5h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2.4V17h16V7.4l-8 5.3zM5.6 7 12 11.3 18.4 7z",
+  phone: "M6.6 2.5l3 .5 1.4 4.2-2 1.6a12 12 0 0 0 6.2 6.2l1.6-2 4.2 1.4.5 3c.1.9-.6 1.6-1.5 1.6C10.6 19 5 13.4 5 4c0-.9.7-1.6 1.6-1.5z",
+  facebook: "M14 8V6.2c0-.8.2-1.2 1.3-1.2H17V2h-2.6C11.5 2 10.5 3.6 10.5 6v2H8v3h2.5v11H14V11h2.7l.4-3z",
+  instagram: "M7 2h10a5 5 0 0 1 5 5v10a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5V7a5 5 0 0 1 5-5zm0 2a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3zm5 3.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM17.3 5.5a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4z",
+  whatsapp: "M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 2a8 8 0 1 1-4.1 14.9l-.3-.2-2.8.7.8-2.7-.2-.3A8 8 0 0 1 12 4zm-3.1 3.7c-.2 0-.6.1-.9.4-.3.3-1.1 1.1-1.1 2.7s1.2 3.1 1.3 3.3c.2.2 2.3 3.6 5.6 4.9 2.8 1.1 3.3.9 3.9.8.6-.1 1.9-.8 2.2-1.5.3-.8.3-1.4.2-1.5-.1-.1-.3-.2-.6-.4l-2-1c-.3-.1-.5-.1-.7.2l-.9 1.1c-.2.2-.3.2-.6.1-.3-.1-1.2-.5-2.3-1.4-.9-.8-1.4-1.7-1.6-2-.2-.3 0-.4.1-.6l.5-.5.3-.5c.1-.2 0-.4 0-.5l-.9-2.2c-.2-.6-.5-.5-.7-.5z",
+  youtube: "M21.6 7.2a2.6 2.6 0 0 0-1.8-1.8C18.2 5 12 5 12 5s-6.2 0-7.8.4A2.6 2.6 0 0 0 2.4 7.2C2 8.8 2 12 2 12s0 3.2.4 4.8a2.6 2.6 0 0 0 1.8 1.8C5.8 19 12 19 12 19s6.2 0 7.8-.4a2.6 2.6 0 0 0 1.8-1.8c.4-1.6.4-4.8.4-4.8s0-3.2-.4-4.8zM10 15V9l5.2 3z",
+  tiktok: "M16.5 2h-3.3v13.2a2.9 2.9 0 1 1-2.9-2.9c.3 0 .6 0 .9.1V9a6.3 6.3 0 1 0 5.3 6.2V8.6a7.7 7.7 0 0 0 4.5 1.4V6.7a4.5 4.5 0 0 1-4.5-4.7z",
+  telegram: "M21.5 3.5 2.8 10.7c-1.3.5-1.3 1.2-.2 1.5l4.8 1.5 1.8 5.6c.2.6.1.9.8.9.5 0 .7-.2 1-.5l2.3-2.3 4.9 3.6c.9.5 1.5.2 1.8-.8l3.2-15.2c.3-1.3-.5-1.9-1.5-1.5zM9 13.5l9.2-5.8c.4-.3.8-.1.5.2l-7.9 7.1-.3 3.3z",
+  x: "M17.8 3h3.1l-6.8 7.7L22 21h-6.2l-4.9-6.4L5.3 21H2.2l7.2-8.3L2 3h6.4l4.4 5.8zm-1.1 16.2h1.7L7.4 4.7H5.5z",
+});
+const svgIcon = n => (ICONS[n] ? `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${ICONS[n]}"/></svg>` : "");
+const SOCIAL = (A.SOCIAL = { facebook: ["פייסבוק", "#1877f2"], instagram: ["אינסטגרם", "#d62976"], whatsapp: ["וואטסאפ", "#25d366"], youtube: ["יוטיוב", "#ff0000"],
+  tiktok: ["טיקטוק", "#111111"], telegram: ["טלגרם", "#229ed9"], x: ["X", "#111111"], mail: ["מייל", "#8d0f5b"], globe: ["אתר", "#334155"] });
+// buttons with an icon: one CSS rule per icon
+(function iconCss() {
+  const st = document.createElement("style");
+  st.textContent = Object.keys(ICONS).map(n => `.button.ic-${n}::before{content:"";display:inline-block;width:1.05em;height:1.05em;margin-inline-end:.45em;vertical-align:-.15em;background:currentColor;`
+    + `-webkit-mask:url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='${ICONS[n]}'/></svg>`)}") center/contain no-repeat;`
+    + `mask:url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='${ICONS[n]}'/></svg>`)}") center/contain no-repeat}`).join("\n");
+  document.head.append(st);
+})();
+// a YouTube / Vimeo address → the address of its player
+function videoSrc(u) {
+  u = String(u || "").trim();
+  let m = u.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/))([\w-]{6,})/);
+  if (m) return `https://www.youtube-nocookie.com/embed/${m[1]}?rel=0`;
+  m = u.match(/vimeo\.com\/(?:video\/)?(\d+)/);
+  if (m) return `https://player.vimeo.com/video/${m[1]}`;
+  return "";
+}
+A.videoSrc = videoSrc;
+// an outside page shown in the site (Google Forms / Maps / Calendar…)
+function embedSrc(u) {
+  u = String(u || "").trim();
+  if (!/^https:\/\//i.test(u)) return "";
+  if (/docs\.google\.com\/forms\//.test(u) && !/embedded=true/.test(u)) u = u.replace(/\/(viewform|edit)(\?|$).*/, "/viewform?embedded=true");
+  return u;
+}
+A.embedSrc = embedSrc;
 const isPhone = (A.isPhone = () => innerWidth < FREE_MIN);
 const rgba = (hex, a) => {
   const n = parseInt(hex.slice(1), 16);
@@ -255,10 +368,33 @@ A.applyUnit = function applyUnit(u, it, on) {
       u.style.clipPath = `inset(${r(fy * k)}% ${r((100 - fx) * k)}% ${r((100 - fy) * k)}% ${r(fx * k)}%${+it.box?.r ? ` round ${r(+it.box.r / z)}px` : ""})`;
     }
   }
+  // hover effect (visitors), enlarge on click, description for screen readers
+  if (HOVERS.includes(it.hov)) u.dataset.hov = it.hov; else delete u.dataset.hov;
+  if (u.tagName === "IMG") {
+    if (u.dataset.alt0 == null) u.dataset.alt0 = u.getAttribute("alt") || "";
+    u.alt = it.alt != null && it.alt !== "" ? it.alt : u.dataset.alt0;
+    if (it.lb === true) u.dataset.lb ||= "1";
+    else if (it.lb === false) delete u.dataset.lb;
+    const fs = filterStr(it.flt);
+    if (fs) u.style.filter = fs;
+    if (MASK_SVG[it.mask]) { // a picture inside a shape (follows the crop)
+      const z = clamp(+it.zoom || 1, 1, 4), fx = clamp(it.fx ?? 50, 0, 100), fy = clamp(it.fy ?? 50, 0, 100);
+      for (const pre of ["", "-webkit-"]) {
+        u.style.setProperty(`${pre}mask-image`, maskUrl(it.mask));
+        u.style.setProperty(`${pre}mask-size`, `${100 / z}% ${100 / z}%`);
+        u.style.setProperty(`${pre}mask-position`, `${fx}% ${fy}%`);
+        u.style.setProperty(`${pre}mask-repeat`, "no-repeat");
+      }
+    }
+  }
   // turned (free layout on a computer only)
   if (on && +it.rot && !isPhone()) u.style.rotate = `${clamp(+it.rot, -360, 360)}deg`;
   const b = it.box || {};
   if (u.classList.contains("x-shape")) return applyShape(u, it, b);
+  if (u.matches(".x-icon, .x-social")) { // colour of an icon (social icons: one colour instead of each network's)
+    if (isColor(b.fill)) u.style.setProperty("--ic", b.fill); else u.style.removeProperty("--ic");
+    u.toggleAttribute("data-mono", isColor(b.fill));
+  }
   // box look: background, rounded corners, frame, shadow, transparency
   if (isColor(b.bg)) u.style.backgroundColor = /^#[0-9a-f]{6}$/i.test(b.bg) ? rgba(b.bg, b.bga ?? 1) : b.bg;
   if (+b.r) u.style.borderRadius = `${clamp(+b.r, 0, 999)}px`;
@@ -286,6 +422,11 @@ function applyShape(u, it, b) {
     side: `linear-gradient(to left, transparent, ${c} ${f / 2}%, ${c} ${100 - f / 2}%, transparent)`,
   };
   i.style.background = fades[b.fade] || c;
+  if (u.dataset.shape === "line" && ["dash", "dot"].includes(b.dash)) {
+    const hgt = Math.max(2, u.offsetHeight || +it.h || 4), on = b.dash === "dot" ? hgt : hgt * 4, gap = b.dash === "dot" ? hgt * 1.4 : hgt * 2.5;
+    i.style.background = `repeating-linear-gradient(to left, ${c} 0 ${on}px, transparent ${on}px ${on + gap}px)`;
+    if (b.dash === "dot") { i.style.webkitMask = i.style.mask = ""; i.style.borderRadius = "0"; }
+  }
   const plain = ["rect", "circle", "line"].includes(u.dataset.shape);
   if (+b.r && u.dataset.shape !== "circle" && plain) i.style.borderRadius = `${clamp(+b.r, 0, 999)}px`;
   if (+b.bw && plain) i.style.border = `${clamp(+b.bw, 0, 20)}px solid ${isColor(b.bc) ? b.bc : "#000"}`;
@@ -337,11 +478,73 @@ document.addEventListener("pointermove", e => {
   carHover = { tr: car.querySelector(".x-car-track"), v };
   if (run) (function step() {
     if (!carHover) return;
-    if (carHover.v) carHover.tr.scrollLeft += carHover.v * 9;
+    if (carHover.v) { carHover.tr.scrollLeft += carHover.v * 9; wrapStrip(carHover.tr); }
     requestAnimationFrame(step);
   })();
 }, { passive: true });
 document.addEventListener("pointerleave", () => { carHover = null; });
+// A running strip has its pictures twice: past the first set it jumps back, so it never ends.
+function wrapStrip(tr) {
+  if (!tr.parentElement.dataset.auto) return;
+  const half = tr.scrollWidth / 2, sl = tr.scrollLeft;
+  if (Math.abs(sl) >= half) tr.scrollLeft = sl + (sl < 0 ? half : -half);
+}
+(function runStrips() {
+  if (!A.edit) for (const car of document.querySelectorAll(".x-car[data-auto]")) {
+    const tr = car.querySelector(".x-car-track");
+    if (carHover?.tr === tr || car.matches(":hover")) continue;
+    tr.scrollLeft -= car.dataset.auto === "fast" ? 1.6 : 0.6; // towards the start of a Hebrew line's end
+    wrapStrip(tr);
+  }
+  requestAnimationFrame(runStrips);
+})();
+
+// Pictures that open full screen (galleries, strips, pictures marked so in the editor)
+function openLightbox(img) {
+  const group = img.dataset.lb === "1" ? [img]
+    : [...document.querySelectorAll(`img[data-lb="${CSS.escape(img.dataset.lb)}"]:not([data-dup])`)].filter(i => !i.hidden && !i.closest("[hidden]"));
+  let i = Math.max(0, group.indexOf(img.dataset.dup != null ? group.find(g => g.src === img.src) : img));
+  const box = document.createElement("div");
+  box.className = "lightbox";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  box.innerHTML = `<img alt=""><button type="button" class="lb-x" aria-label="סגירה">✕</button>
+    ${group.length > 1 ? `<button type="button" class="lb-prev" aria-label="הקודמת">›</button><button type="button" class="lb-next" aria-label="הבאה">‹</button><span class="lb-n"></span>` : ""}`;
+  const show = () => {
+    const g = group[i], im = box.querySelector("img");
+    im.src = g.currentSrc || g.src;
+    im.alt = g.alt || "";
+    const n = box.querySelector(".lb-n");
+    if (n) n.textContent = `${i + 1} / ${group.length}`;
+  };
+  const go = d => { i = (i + d + group.length) % group.length; show(); };
+  const close = () => { box.remove(); removeEventListener("keydown", key, true); last?.focus?.(); };
+  const key = e => {
+    if (e.key === "Escape") close();
+    if (e.key === "ArrowLeft") go(1);
+    if (e.key === "ArrowRight") go(-1);
+  };
+  const last = document.activeElement;
+  box.addEventListener("click", e => {
+    if (e.target.closest(".lb-next")) go(1);
+    else if (e.target.closest(".lb-prev")) go(-1);
+    else if (e.target.closest(".lb-x") || e.target === box) close();
+  });
+  let sx = null;
+  box.addEventListener("pointerdown", e => { sx = e.clientX; });
+  box.addEventListener("pointerup", e => { if (sx != null && Math.abs(e.clientX - sx) > 50 && group.length > 1) go(e.clientX < sx ? 1 : -1); sx = null; });
+  addEventListener("keydown", key, true);
+  document.body.append(box);
+  show();
+  box.querySelector(".lb-x").focus();
+}
+document.addEventListener("click", e => {
+  if (A.edit) return;
+  const img = e.target.closest("img[data-lb]");
+  if (!img || img.closest("[data-href], a")) return;
+  e.preventDefault();
+  openLightbox(img);
+});
 
 // elements with a link: click (or Enter) opens it
 const followLink = (e, u) => {
@@ -374,6 +577,14 @@ async function load(name) {
   return A.files[name];
 }
 
+// The original menu (used until the menu is edited in the editor)
+const DEFAULT_MENU = (A.DEFAULT_MENU = [
+  { label: "עמוד ראשי", href: "index.html" },
+  { label: "אירועי עבר", href: "past-events.html" },
+  { label: "האירועים שלנו", href: "events.html", kind: "events" },
+  { label: "מה זה משחק תפקידים חי", href: "what-is-larp.html" },
+]);
+
 const FB_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M24 12a12 12 0 1 0-13.9 11.9v-8.4H7.1V12h3V9.4c0-3 1.8-4.7 4.5-4.7 1.3 0 2.7.2 2.7.2v3h-1.5c-1.5 0-2 .9-2 1.9V12h3.4l-.5 3.5h-2.9v8.4A12 12 0 0 0 24 12z"/></svg>`;
 
 function renderHeader(site, events) {
@@ -381,13 +592,14 @@ function renderHeader(site, events) {
   const sub = shown.map(e =>
     `<li><a href="event.html?e=${encodeURIComponent(e.slug)}">${esc(plain(e.title))}</a></li>`).join("");
   const current = new URLSearchParams(location.search).get("e");
-  const items = [
-    { page: "home", href: "index.html", label: "עמוד ראשי" },
-    { page: "past", href: "past-events.html", label: "אירועי עבר" },
-    { page: "events", href: "events.html", label: "האירועים שלנו", sub },
-    { page: "larp", href: "what-is-larp.html", label: "מה זה משחק תפקידים חי" },
-  ];
-  const isActive = it => it.page === PAGE || (it.page === "events" && PAGE === "event");
+  const menu = Array.isArray(site.menu) && site.menu.length ? site.menu : DEFAULT_MENU;
+  const here = (location.pathname.split("/").pop() || "index.html") + (PAGE === "page" ? location.search : "");
+  const items = menu.filter(m => m && !m.hide).map(m => ({
+    href: m.href || "#", label: esc(plain(m.label || "")),
+    sub: m.kind === "events" ? sub : arr(m.sub).filter(s => s && !s.hide).map(s => `<li><a href="${esc(s.href || "#")}">${esc(plain(s.label || ""))}</a></li>`).join(""),
+    active: m.href === here || (m.kind === "events" && PAGE === "event") || arr(m.sub).some(s => s?.href === here),
+  }));
+  const isActive = it => it.active;
   const header = document.getElementById("site-header");
   applySectionBg(header, "header");
   header.innerHTML = `
@@ -430,7 +642,7 @@ const imgTag = (src, alt = "", cls = "", bind = "") =>
   `<img src="${esc(asset(src))}" alt="${esc(plain(alt))}" loading="lazy"${cls ? ` class="${cls}"` : ""}${bind}>`;
 // A list of images; keeps each image's index so the editor can address it.
 const imgList = (f, k, srcs, alt = "") =>
-  arr(srcs).map((s, i) => (s ? imgTag(s, alt, "", (A.edit ? ` data-f="${f}" data-k="${k}.${i}" data-t="img"` : "") + U(`img${i}`)) : "")).join("");
+  arr(srcs).map((s, i) => (s ? imgTag(s, alt, "", (A.edit ? ` data-f="${f}" data-k="${k}.${i}" data-t="img"` : "") + ` data-lb="${f}:${k}"` + U(`img${i}`)) : "")).join("");
 const addImgBtn = (f, k, label) =>
   `<button type="button" class="ed-add-single" data-act="add-single" data-f="${f}" data-k="${k}">${label}</button>`;
 
@@ -527,6 +739,25 @@ const pages = {
       </article>`;
   },
 
+  async page(main, site) {
+    const all = await load("pages");
+    const id = new URLSearchParams(location.search).get("p");
+    const i = arr(all.pages).findIndex(x => x.id === id);
+    const pg = all.pages?.[i];
+    A.pageIndex = i;
+    if (!pg) {
+      setTitle(site, "העמוד לא נמצא");
+      main.innerHTML = `<header class="page-band"><h1>העמוד לא נמצא</h1><p><a href="index.html">לעמוד הראשי</a></p></header>`;
+      return;
+    }
+    setTitle(site, pg.title);
+    applySectionBg(main, `page_p_${pg.id}`);
+    main.innerHTML = `
+      <header class="page-band"${section(`pg_${pg.id}_band`)}>${FZ(`pg-${pg.id}-head`)}
+        <h1${B("pages", `pages.${i}.title`, "text", "כותרת")}${U("title")}>${txt(pg.title)}</h1>${FZE(`pg-${pg.id}-head`)}</header>
+      <section class="x-sec"${section(`pg_${pg.id}_body`)}>${FZ(`pg-${pg.id}`)}${FZE(`pg-${pg.id}`)}</section>`;
+  },
+
   async past(main, site) {
     const p = await load("past-events");
     setTitle(site, p.title);
@@ -550,7 +781,8 @@ const pages = {
 
 // Each top part of a page ("area": the logo, the red band, the gallery…) can be moved up/down, hidden,
 // and put in front of / behind its neighbours. Saved in layout.json under "page:<page>".
-const pageKey = (A.pageKey = () => (PAGE === "event" ? `page:ev-${new URLSearchParams(location.search).get("e") || ""}` : `page:${PAGE}`));
+const pageKey = (A.pageKey = () => (PAGE === "event" ? `page:ev-${new URLSearchParams(location.search).get("e") || ""}`
+  : PAGE === "page" ? `page:pg-${new URLSearchParams(location.search).get("p") || ""}` : `page:${PAGE}`));
 function secIdOf(el) {
   const fzs = el.querySelectorAll(".fz");
   if (fzs.length === 1) return fzs[0].dataset.free;
@@ -558,6 +790,16 @@ function secIdOf(el) {
 }
 A.applySections = function applySections(main) {
   const P = lay()[pageKey()] || {};
+  // areas added in the editor
+  for (const ad of arr(P.added)) {
+    if (!ad?.id || main.querySelector(`:scope > [data-added="${CSS.escape(ad.id)}"]`)) continue;
+    const tpl = document.createElement("template");
+    tpl.innerHTML = `<section class="x-sec" data-added="${esc(ad.id)}"${section(`sec_${ad.id}`)}>${FZ(`sec-${ad.id}`)}${FZE(`sec-${ad.id}`)}</section>`;
+    const el = tpl.content.firstElementChild;
+    const after = ad.after && [...main.children].find(k => secIdOf(k) === ad.after);
+    if (after) after.after(el); else main.append(el);
+    fixPaths(el);
+  }
   const kids = [...main.children].filter(k => !k.matches(".ed-sec-hidden"));
   const seen = {};
   for (const k of kids) { let id = secIdOf(k); if (seen[id]) id += `-${++seen[id]}`; else seen[id] = 1; k.dataset.sec = id; }

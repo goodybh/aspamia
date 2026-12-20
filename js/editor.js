@@ -14,7 +14,7 @@ const REPO = detectRepo();
 const BRAND = ["#8d0f5b", "#c41239"];
 const LABEL = {
   home: "עמוד ראשי", events: "האירועים שלנו", "past-events": "אירועי עבר",
-  "what-is-larp": "מה זה לארפ", site: "הגדרות כלליות", theme: "עיצוב", layout: "מיקום וגודל של אלמנטים",
+  "what-is-larp": "מה זה לארפ", site: "הגדרות כלליות", theme: "עיצוב", layout: "מיקום וגודל של אלמנטים", pages: "עמודים חדשים",
 };
 const BG_LABEL = {
   header: "רקע התפריט העליון", hero: "רקע אזור הלוגו", home_band: "רקע הפס עם הציטוט",
@@ -185,7 +185,7 @@ function updateUndo() {
 const changedFiles = () =>
   Object.keys(drafts.files).filter(f => norm(drafts.files[f].base ?? "null") !== JSON.stringify(drafts.files[f].data));
 
-const DEFAULTS = { theme: { font_heading: "Assistant", font_body: "Assistant", text_scale: 1, sections: {} }, layout: {} };
+const DEFAULTS = { theme: { font_heading: "Assistant", font_body: "Assistant", text_scale: 1, sections: {} }, layout: {}, pages: { pages: [] } };
 async function fetchJSON(name) {
   let text = null;
   try { text = await rawFile(`content/${name}.json`); }
@@ -353,12 +353,19 @@ function buildBar() {
     <button type="button" data-act="add-menu" id="ed-add" title="הוספת טקסט, תמונה, כפתור, צורה או גלריה נגללת – לאזור שבאמצע המסך (או של האלמנט שנבחר)">＋ הוספה</button>
     <button type="button" data-act="phone" class="ed-phone-btn" title="איך האתר נראה בטלפון, וסידור מיוחד לטלפון">📱 תצוגת טלפון</button>
     <button type="button" data-act="bg" id="ed-pagebg" hidden title="תמונה או צבע לרקע של כל העמוד">🎨 רקע העמוד</button>
-    <button type="button" data-act="design" title="פונטים, צבעי האתר וגודל הטקסט">🅰 פונטים וצבעים</button>
-    <button type="button" data-act="share" title="איך העמוד נראה כששולחים קישור בוואטסאפ או בפייסבוק">📤 שיתוף</button>
-    <button type="button" data-act="settings">⚙ הגדרות</button>
-    <button type="button" data-act="discard" id="ed-discard">ביטול השינויים</button>
-    <button type="button" data-act="view" title="הצגת האתר כמו שמבקרים רואים אותו">👁 תצוגה רגילה</button>
-    <button type="button" data-act="logout">יציאה</button>
+    <button type="button" data-act="layers" title="רשימת כל האלמנטים בעמוד: בחירה, הסתרה, נעילה וסדר שכבות">☰ שכבות</button>
+    <button type="button" data-act="menu-pages" title="עריכת התפריט העליון והוספת עמודים">🧭 תפריט ועמודים</button>
+    <span class="ed-more-wrap"><button type="button" data-act="more" id="ed-more" aria-expanded="false">⋯ עוד</button>
+      <div class="ed-more" hidden>
+        <button type="button" data-act="design">🅰 פונטים וצבעים</button>
+        <button type="button" data-act="share">📤 תצוגה בשיתוף (וואטסאפ, פייסבוק)</button>
+        <button type="button" data-act="grid" id="ed-grid-btn">▦ רשת להצמדה</button>
+        <button type="button" data-act="history">🕘 גרסאות קודמות</button>
+        <button type="button" data-act="settings">⚙ הגדרות כלליות ותחתית האתר</button>
+        <button type="button" data-act="view">👁 תצוגה רגילה</button>
+        <button type="button" data-act="discard" id="ed-discard">↺ ביטול השינויים שלא פורסמו</button>
+        <button type="button" data-act="logout">יציאה ממצב עריכה</button>
+      </div></span>
     <button type="button" data-act="publish" id="ed-publish" class="ed-primary">פרסום</button>
   </div>`);
   document.body.prepend(bar);
@@ -488,7 +495,7 @@ function decorate() {
   pb.dataset.key = pageBg;
   $$("[data-bg]").forEach(el => {
     if (el.tagName !== "MAIN" && !el.querySelector(":scope > .ed-bg-btn"))
-      el.insertAdjacentHTML("afterbegin", `<button type="button" class="ed-bg-btn" data-act="bg" contenteditable="false">🎨 ${BG_LABEL[el.dataset.bg] || "רקע"}</button>`);
+      el.insertAdjacentHTML("afterbegin", `<button type="button" class="ed-bg-btn" data-act="bg" contenteditable="false">🎨 ${BG_LABEL[el.dataset.bg] || (/^pg_.*_band$/.test(el.dataset.bg) ? "רקע הכותרת" : "רקע האזור")}</button>`);
   });
   hideToolbar();
   renderPanel();
@@ -580,7 +587,9 @@ function newLine(el) {
 
 function onClick(e) {
   const t = e.target;
+  if (!t.closest?.("[data-act=more]")) { const mm = document.querySelector(".ed-more"); if (mm && !mm.hidden) mm.hidden = true; }
   const a = t.closest?.("a");
+  if (a && a.closest(".x-social")) { e.preventDefault(); return; }
   if (a && a.closest("[data-t=html],[data-t=text]")) { // links inside text being edited don't navigate
     e.preventDefault();
     if (a.classList.contains("button")) openButtonForm(a);
@@ -612,13 +621,19 @@ const ACTIONS = {
   redo: () => undoRedo(1),
   design: () => openDesign(),
   share: () => openShare(),
+  more: el => {
+    const m = el.parentElement.querySelector(".ed-more");
+    m.hidden = !m.hidden;
+    el.setAttribute("aria-expanded", String(!m.hidden));
+    document.getElementById("ed-grid-btn").classList.toggle("on", localStorage.getItem("aspamia.grid") === "1");
+  },
+  layers: () => LY.toggleLayers(),
+  grid: () => LY.toggleGrid(),
+  history: () => openHistory(),
+  "menu-pages": () => openMenu(),
+  "page-del": () => deletePage(),
   "add-menu": async () => {
-    const type = await modal({
-      title: "＋ הוספה לעמוד",
-      body: `<p class="ed-small">האלמנט החדש נכנס לאזור של האלמנט שבחרתם – ואם לא בחרתם, לאזור שבאמצע המסך. אחר כך גוררים אותו לאן שרוצים.</p>`,
-      buttons: [{ label: "ביטול", value: null }, { label: "✎ טקסט", value: "text" }, { label: "🖼 תמונה", value: "img" },
-        { label: "🔘 כפתור", value: "button" }, { label: "● צורה", value: "shape" }, { label: "🎞 גלריה נגללת", value: "carousel" }],
-    });
+    const type = await LY.chooseKind();
     if (type) LY.addToPage(type);
   },
   settings: () => openSettings(),
@@ -759,6 +774,10 @@ function renderPanel() {
       <small class="ed-small" id="ed-slug-msg">אותיות אנגליות קטנות, ספרות ומקפים</small>
       <div class="ed-row"><button type="button" data-act="ev-move-up">↑ מוקדם יותר</button><button type="button" data-act="ev-move-down">↓ מאוחר יותר</button></div>
       <div class="ed-row"><button type="button" data-act="add-event">+ אירוע חדש</button><button type="button" data-act="ev-del" class="ed-danger">🗑 מחיקה</button></div>`;
+  } else if (A.page === "page" && A.pageIndex >= 0) {
+    body = `<h3>הגדרות העמוד</h3>
+      <p class="ed-small">כתובת העמוד: <span dir="ltr">page.html?p=${esc(A.files.pages.pages[A.pageIndex].id)}</span></p>
+      <div class="ed-row"><button type="button" data-act="menu-pages">🧭 בתפריט</button><button type="button" data-act="page-del" class="ed-danger">🗑 מחיקת העמוד</button></div>`;
   } else if (A.page === "larp") {
     const p = A.files["what-is-larp"];
     body = `<h3>הגדרות העמוד</h3>
@@ -999,7 +1018,7 @@ function showForm(html, handlers) {
   }));
   const values = () => {
     const v = {};
-    form.querySelectorAll("input[data-n]").forEach(i => (v[i.dataset.n] = i.value));
+    form.querySelectorAll("input[data-n], select[data-n]").forEach(i => (v[i.dataset.n] = i.type === "checkbox" ? i.checked : i.value));
     form.querySelectorAll(".ed-seg[data-n]").forEach(s => (v[s.dataset.n] = s.querySelector(".on")?.dataset.v ?? ""));
     return v;
   };
@@ -1046,23 +1065,32 @@ function openButtonForm(existing) {
   const cls = a ? a.className : "";
   const color = /\bdark\b/.test(cls) ? "dark" : /\blight\b/.test(cls) ? "light" : "";
   const size = /\bsmall\b/.test(cls) ? "small" : /\blarge\b/.test(cls) ? "large" : "";
+  const shape = /\bsq\b/.test(cls) ? "sq" : /\bpill\b/.test(cls) ? "pill" : "";
+  const hov = (cls.match(/\bhv-(\w+)/) || [])[1] || "";
+  const icon = (cls.match(/\bic-(\w+)/) || [])[1] || "";
+  const bc = a?.style.getPropertyValue("--bc").trim() || "", bt = a?.style.getPropertyValue("--bt").trim() || "";
   const seg = (name, opts, val) => `<span class="ed-seg" data-n="${name}">${opts.map(([v, l]) =>
     `<button type="button" data-v="${v}" class="${val === v ? "on" : ""}">${l}</button>`).join("")}</span>`;
   showForm(`<label>מה כתוב על הכפתור <input data-n="text" value="${esc(a ? a.textContent : "")}" placeholder="למשל: להרשמה"></label>
     <label>לאן הוא מוביל <input data-n="url" dir="ltr" value="${a ? esc(a.getAttribute("href")) : ""}" placeholder="https://…"></label>
     ${seg("color", [["", "צבעוני"], ["dark", "כהה"], ["light", "בהיר"]], color)}
     ${seg("size", [["small", "קטן"], ["", "רגיל"], ["large", "גדול"]], size)}
+    ${seg("shape", [["sq", "פינות חדות"], ["", "מעוגל"], ["pill", "עגול"]], shape)}
+    <label>צבע משלו <span class="ed-row-in"><input type="checkbox" data-n="own" ${bc ? "checked" : ""}> רקע <input type="color" data-n="bc" value="${/^#[0-9a-f]{6}$/i.test(bc) ? bc : "#8d0f5b"}"> טקסט <input type="color" data-n="bt" value="${/^#[0-9a-f]{6}$/i.test(bt) ? bt : "#ffffff"}"></span></label>
+    <label>במעבר עכבר <select data-n="hov"><option value="">רגיל</option>${[["lift", "הרמה"], ["glow", "זוהר"], ["grow", "הגדלה"], ["dark", "הכהיה"]].map(([v, l]) => `<option value="${v}"${hov === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+    <label>סמל בכפתור <select data-n="icon"><option value="">בלי</option>${Object.keys(A.ICONS).map(n => `<option value="${n}"${icon === n ? " selected" : ""}>${n}</option>`).join("")}</select></label>
     <button type="button" data-fa="ok" class="ed-primary">${a ? "עדכון" : "הוספת הכפתור"}</button>
     ${a ? `<button type="button" data-fa="remove" class="ed-danger">מחיקת הכפתור</button>` : ""}
     <button type="button" data-fa="cancel">ביטול</button>`, {
     ok: v => {
       const url = fixUrl(v.url), text = v.text.trim();
       if (!text || !url) { toast("צריך גם טקסט וגם כתובת לכפתור", "error"); return false; }
-      const c = ["button", v.color, v.size].filter(Boolean).join(" ");
-      if (a) { a.textContent = text; a.setAttribute("href", url); a.className = c; sync(cur); return; }
+      const c = ["button", v.color, v.size, v.shape, v.hov && `hv-${v.hov}`, v.icon && `ic-${v.icon}`].filter(Boolean).join(" ");
+      const st = v.own ? `--bc:${v.bc};--bt:${v.bt}` : "";
+      if (a) { a.textContent = text; a.setAttribute("href", url); a.className = c; if (st) a.setAttribute("style", st); else a.removeAttribute("style"); sync(cur); return; }
       // A new button goes in its own line, after the paragraph the cursor was in.
       const p = document.createElement("p");
-      p.innerHTML = `<a class="${c}" href="${esc(url)}">${esc(text)}</a>`;
+      p.innerHTML = `<a class="${c}" href="${esc(url)}"${st ? ` style="${st}"` : ""}>${esc(text)}</a>`;
       let block = savedRange?.startContainer;
       if (block?.nodeType === 3) block = block.parentElement;
       while (block && block !== cur && block.parentElement !== cur) block = block.parentElement;
@@ -1087,7 +1115,8 @@ const spanStyle = el => {
   if (/underline/.test(el.style?.textDecoration || el.style?.textDecorationLine || "")) out.push("text-decoration:underline");
   return out.join(";");
 };
-const BTN_CLASSES = new Set(["button", "dark", "light", "small", "large"]);
+const BTN_CLASSES = new Set(["button", "dark", "light", "small", "large", "sq", "pill", "hv-lift", "hv-glow", "hv-grow", "hv-dark"]);
+const btnClass = c => BTN_CLASSES.has(c) || (/^ic-(\w+)$/.test(c) && A.ICONS[c.slice(3)]);
 function cleanHTML(html) {
   const t = document.createElement("template");
   t.innerHTML = html;
@@ -1102,12 +1131,13 @@ function cleanHTML(html) {
       let el = ch;
       if (tag !== ch.tagName) { el = document.createElement(tag); el.append(...ch.childNodes); ch.replaceWith(el); }
       const href = el.tagName === "A" ? el.getAttribute("href") : null;
-      const cls = el.tagName === "A" ? (el.getAttribute("class") || "").split(/\s+/).filter(c => BTN_CLASSES.has(c)) : [];
+      const cls = el.tagName === "A" ? (el.getAttribute("class") || "").split(/\s+/).filter(btnClass) : [];
+      const bst = el.tagName === "A" ? ["--bc", "--bt"].map(k => [k, el.style.getPropertyValue(k).trim()]).filter(([, v]) => /^#[0-9a-f]{6}$/i.test(v)).map(([k, v]) => `${k}:${v}`).join(";") : "";
       for (const at of [...el.attributes]) el.removeAttribute(at.name);
       if (el.tagName === "A") {
         if (href && /^(https?:|mailto:|tel:|#|\/|[\w-]+\.html)/i.test(href)) el.setAttribute("href", href);
         else { el.replaceWith(...el.childNodes); continue; }
-        if (cls.includes("button")) el.setAttribute("class", cls.join(" "));
+        if (cls.includes("button")) { el.setAttribute("class", cls.join(" ")); if (bst) el.setAttribute("style", bst); }
       }
       if (st) el.setAttribute("style", st);
     }
@@ -1278,8 +1308,8 @@ async function openDesign() {
 
 /* ---------- share preview (WhatsApp, Facebook) ---------- */
 
-const SHARE_PAGES = ["index", "events", "past-events", "what-is-larp", "event"];
-const SHARE_LABEL = { index: "העמוד הראשי", events: "האירועים שלנו", "past-events": "אירועי עבר", "what-is-larp": "מה זה משחק תפקידים חי", event: "עמוד של אירוע (משותף לכל האירועים)" };
+const SHARE_PAGES = ["index", "events", "past-events", "what-is-larp", "event", "page"];
+const SHARE_LABEL = { page: "עמוד חדש (משותף לכל העמודים החדשים)", index: "העמוד הראשי", events: "האירועים שלנו", "past-events": "אירועי עבר", "what-is-larp": "מה זה משחק תפקידים חי", event: "עמוד של אירוע (משותף לכל האירועים)" };
 const pageFile = () => (location.pathname.split("/").pop() || "index.html").replace(/\.html$/, "") || "index";
 const siteBase = () => new URL(".", location.href).href;
 const absShare = p => new URL(String(p).replace(/^\/+/, ""), siteBase()).href;
@@ -1388,6 +1418,155 @@ async function uploadFont() {
   toast(`הפונט "${name}" נוסף. הוא יעלה לאתר יחד עם הפרסום הבא.`);
   return name;
 }
+
+/* ---------- menu and pages ---------- */
+
+const pageLinks = () => [["index.html", "עמוד ראשי"], ["events.html", "האירועים שלנו"], ["past-events.html", "אירועי עבר"], ["what-is-larp.html", "מה זה משחק תפקידים חי"],
+  ...arr(A.files.pages?.pages).map(pg => [`page.html?p=${pg.id}`, `עמוד: ${A.plain(pg.title)}`]),
+  ...arr(A.files.events?.events).map(ev => [`event.html?e=${encodeURIComponent(ev.slug)}`, `אירוע: ${A.plain(ev.title)}`])];
+async function openMenu() {
+  A.files.pages ||= await A.fetchJSON("pages");
+  const site = A.files.site;
+  const before = JSON.stringify(site.menu || null);
+  // one flat list: top items and sub-items (marked "↳")
+  let rows = [];
+  for (const m of (Array.isArray(site.menu) && site.menu.length ? site.menu : A.DEFAULT_MENU)) {
+    rows.push({ label: m.label, href: m.href, hide: !!m.hide, kind: m.kind, sub: false });
+    for (const s of arr(m.sub)) rows.push({ label: s.label, href: s.href, hide: !!s.hide, sub: true });
+  }
+  const links = pageLinks();
+  const rowHTML = (r, i) => `<div class="ed-menu-row${r.sub ? " sub" : ""}${r.hide ? " off" : ""}" data-i="${i}">
+      <input data-m="label" value="${esc(r.label || "")}" placeholder="שם בתפריט">
+      <select data-m="href"><option value="">— לאן? —</option>${links.map(([h, l]) => `<option value="${esc(h)}"${h === r.href ? " selected" : ""}>${esc(l)}</option>`).join("")}
+        ${r.href && !links.some(([h]) => h === r.href) ? `<option value="${esc(r.href)}" selected>${esc(r.href)}</option>` : ""}<option value="__url">קישור חיצוני…</option></select>
+      <button type="button" data-mb="sub" title="${r.sub ? "פריט ראשי" : "תת-פריט (נפתח מתחת לפריט שמעליו)"}" ${r.kind === "events" ? "disabled" : ""}>${r.sub ? "⇤" : "↳"}</button>
+      <button type="button" data-mb="up" title="למעלה">▲</button><button type="button" data-mb="down" title="למטה">▼</button>
+      <button type="button" data-mb="hide" title="${r.hide ? "להציג" : "להסתיר"}">${r.hide ? "🙈" : "👁"}</button>
+      <button type="button" data-mb="del" class="ed-danger" title="הסרה מהתפריט" ${r.kind === "events" ? "disabled" : ""}>🗑</button>
+      ${r.kind === "events" ? `<small class="ed-small">האירועים מופיעים מתחת אוטומטית</small>` : ""}</div>`;
+  const ok = await modal({
+    title: "🧭 תפריט ועמודים", wide: true,
+    body: `<div class="ed-menu-list"></div>
+      <div class="ed-row"><button type="button" data-mb="add">＋ פריט בתפריט</button><button type="button" data-mb="newpage" class="ed-primary">＋ עמוד חדש</button></div>
+      <p class="ed-small">↳ הופך פריט לתת-פריט שנפתח מתחת לפריט שמעליו. השינויים בתפריט מופיעים בכל העמודים.</p>`,
+    buttons: [{ label: "ביטול", value: false }, { label: "שמירה", value: true, primary: true }],
+    onOpen: m => {
+      const list = m.querySelector(".ed-menu-list");
+      const draw = () => { list.innerHTML = rows.map(rowHTML).join(""); };
+      draw();
+      m.addEventListener("input", e => { const r = rows[+e.target.closest("[data-i]")?.dataset.i]; if (r && e.target.dataset.m === "label") r.label = e.target.value; });
+      m.addEventListener("change", async e => {
+        const row = e.target.closest("[data-i]");
+        if (!row || e.target.dataset.m !== "href") return;
+        const r = rows[+row.dataset.i];
+        if (e.target.value === "__url") {
+          const u = prompt("כתובת הקישור (https://…)", r.href && !r.href.endsWith(".html") ? r.href : "https://");
+          if (u) r.href = fixUrl(u);
+          draw();
+        } else {
+          r.href = e.target.value;
+          if (!r.label) { r.label = (links.find(([h]) => h === r.href)?.[1] || "").replace(/^(עמוד|אירוע): /, ""); draw(); }
+        }
+      });
+      m.addEventListener("click", async e => {
+        const b = e.target.closest("[data-mb]");
+        if (!b) return;
+        const i = +b.closest("[data-i]")?.dataset.i, r = rows[i], act = b.dataset.mb;
+        if (act === "add") rows.push({ label: "", href: "", sub: false });
+        if (act === "sub" && i > 0) r.sub = !r.sub;
+        if (act === "up" && i > 0) [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]];
+        if (act === "down" && i < rows.length - 1) [rows[i + 1], rows[i]] = [rows[i], rows[i + 1]];
+        if (act === "hide") r.hide = !r.hide;
+        if (act === "del") rows.splice(i, 1);
+        if (act === "newpage") {
+          const pg = await newPage();
+          if (pg) rows.push({ label: A.plain(pg.title), href: `page.html?p=${pg.id}`, sub: false });
+        }
+        if (rows[0]) rows[0].sub = false;
+        draw();
+      });
+    },
+  });
+  if (!ok) { if (before === "null") delete site.menu; else site.menu = JSON.parse(before); return; }
+  const menu = [];
+  for (const r of rows) {
+    if (!r.label.trim() && !r.href) continue;
+    const item = { label: r.label.trim() || "ללא שם", href: r.href || "#", ...(r.hide ? { hide: true } : {}), ...(r.kind ? { kind: r.kind } : {}) };
+    if (r.sub && menu.length) (menu[menu.length - 1].sub ||= []).push(item); else menu.push(item);
+  }
+  site.menu = menu;
+  if (JSON.stringify(menu) !== before) { touch("site"); rerender(); toast("התפריט עודכן"); }
+}
+async function newPage() {
+  const title = await modal({
+    title: "＋ עמוד חדש",
+    body: `<div class="ed-form"><label>שם העמוד <input data-n="t" placeholder="למשל: סדנאות"></label></div>
+      <p class="ed-small">העמוד נוצר עם כותרת ואזור ריק, ונוסף לתפריט. אחרי השמירה עוברים אליו ומעצבים אותו כמו כל עמוד.</p>`,
+    buttons: [{ label: "ביטול", value: null }, { label: "יצירה", primary: true, value: m => m.querySelector("[data-n=t]").value.trim() || null }],
+  });
+  if (!title) return null;
+  A.files.pages ||= await A.fetchJSON("pages");
+  const pg = { id: LY.newId().slice(0, 8), title };
+  (A.files.pages.pages ||= []).push(pg);
+  // a first area with a short text, so the page isn't empty
+  const L = A.files.layout ||= {};
+  L[`pg-${pg.id}`] = { free: true, W: 1100, H: 260, items: { "x-t1": { x: 150, y: 20, w: 800 } }, extra: { t1: { type: "html", html: "<p>כתבו כאן את תוכן העמוד. ＋ הוספה מוסיף תמונות, כפתורים, וידאו ועוד.</p>" } } };
+  touch("pages");
+  touch("layout");
+  toast(`העמוד "${title}" נוצר. אחרי השמירה של התפריט: ${location.pathname.endsWith("page.html") ? "" : "עוברים אליו מהתפריט."}`);
+  return pg;
+}
+async function deletePage() {
+  const list = A.files.pages.pages, pg = list[A.pageIndex];
+  if (!await confirmBox(`למחוק את העמוד "${esc(A.plain(pg.title))}"?<br><small>הוא יוסר גם מהתפריט. אפשר להתחרט עד הפרסום בעזרת "ביטול השינויים".</small>`, "מחיקה", true)) return;
+  list.splice(A.pageIndex, 1);
+  const href = `page.html?p=${pg.id}`;
+  const site = A.files.site;
+  if (Array.isArray(site.menu)) {
+    site.menu = site.menu.filter(m => m.href !== href).map(m => (m.sub ? { ...m, sub: m.sub.filter(s => s.href !== href) } : m));
+    touch("site");
+  }
+  LY.dropArea(`pg-${pg.id}`);
+  LY.dropArea(`pg-${pg.id}-head`);
+  touch("pages");
+  location.href = "index.html";
+}
+
+/* ---------- earlier versions (from GitHub's history) ---------- */
+
+async function openHistory() {
+  let commits;
+  try { commits = await ghJSON(`/commits?sha=${BRANCH}&per_page=40`); }
+  catch (e) { return toast(ghError(e), "error"); }
+  const when = s => new Date(s).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" });
+  const sha = await modal({
+    title: "🕘 גרסאות קודמות", wide: true,
+    body: `<p class="ed-small">כל פרסום נשמר. בוחרים גרסה ← התוכן שלה נטען לעריכה (בלי לפרסם). אם זה נראה טוב – לוחצים פרסום, וזו תהיה הגרסה באתר. התמונות הישנות נשארות באתר, אז הן חוזרות גם.</p>
+      <div class="ed-hist">${commits.map((c, i) => `<div class="ed-hist-row"><span><b>${esc(when(c.commit?.author?.date || c.commit?.committer?.date))}</b> · ${esc((c.commit?.message || "").split("\n")[0])}</span>
+        <button type="button" data-sha="${esc(c.sha)}">${i === 0 ? "הגרסה הנוכחית" : "↺ לטעון"}</button></div>`).join("")}</div>`,
+    buttons: [{ label: "סגירה", value: null }],
+    onOpen: m => m.addEventListener("click", e => {
+      const b = e.target.closest("[data-sha]");
+      if (b) { m._sha = b.dataset.sha; histPick = b.dataset.sha; m.querySelector(".ed-modal-btns button").click(); }
+    }),
+  }).then(() => { const s = histPick; histPick = null; return s; });
+  if (!sha) return;
+  setStatus("טוען את הגרסה…");
+  let n = 0;
+  for (const f of Object.keys(LABEL)) {
+    let text;
+    try { text = await (await gh(`/contents/content/${f}.json?ref=${sha}`, { headers: { Accept: "application/vnd.github.raw+json" } })).text(); }
+    catch (e) { if (e.status === 404) continue; setStatus(""); return toast(ghError(e), "error"); }
+    if (norm(text) === norm(JSON.stringify(A.files[f] ?? null))) continue;
+    if (!A.files[f] && !raw[f]) await A.fetchJSON(f);
+    A.files[f] = JSON.parse(text);
+    touch(f);
+    n++;
+  }
+  await rerender();
+  toast(n ? `נטענה הגרסה (${n} קבצים השתנו). בדקו, ואם זה טוב – פרסום. אחרת: ↶ בטל או "ביטול השינויים".` : "הגרסה הזאת זהה למה שיש עכשיו");
+}
+let histPick = null;
 
 async function openSettings() {
   const s = A.files.site;

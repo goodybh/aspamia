@@ -127,6 +127,24 @@ content:
       - { name: kofi_text, label: טקסט הקישור ל-Ko-fi, type: string }
       - { name: newsletter_text, label: טקסט כפתור רשימת התפוצה, type: string }
       - { name: newsletter_url, label: "קישור לטופס ההרשמה (למשל Google Forms). ריק = הכפתור לא מוצג", type: string }
+      # התפריט נערך במצב העריכה באתר (🧭 תפריט ועמודים)
+      - name: menu
+        label: תפריט
+        type: object
+        list: true
+        hidden: true
+        fields:
+          - { name: label, type: string }
+          - { name: href, type: string }
+          - { name: kind, type: string }
+          - { name: hide, type: boolean }
+          - name: sub
+            type: object
+            list: true
+            fields:
+              - { name: label, type: string }
+              - { name: href, type: string }
+              - { name: hide, type: boolean }
 
   - name: theme
     label: עיצוב (פונטים וגודל טקסט)
