@@ -852,6 +852,22 @@ document.addEventListener("pointerdown", e => {
   if (e.target.matches?.("input[type=color]") && !e.target.hasAttribute("list")) e.target.setAttribute("list", "ed-palette");
 }, true);
 
+// The colours offered for text (one click), besides "another colour…"
+const TEXT_COLOURS = ["#000000", "#434343", "#777777", "#b7b7b7", "#e5e5e5", "#ffffff", "#8d0f5b", "#c41239",
+  "#e60000", "#ff8a00", "#ffd400", "#16a34a", "#00b8d9", "#2563eb", "#7c3aed", "#e0249a",
+  "#ff8f8f", "#ffc285", "#fff17a", "#8ee6a0", "#8ae8ff", "#9bb8ff", "#c9adff", "#ffa3dc",
+  "#8b0000", "#a34a00", "#8a6d00", "#14532d", "#0e5f73", "#1e3a8a", "#4c1d95", "#8a1450"];
+const vivid = hex => { const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || ""); if (!m) return false; const v = m.slice(1).map(x => parseInt(x, 16)); return Math.max(...v) - Math.min(...v) > 60; };
+// colour the marked words, or (nothing marked) the whole text
+function applyColour(c) {
+  const s = getSelection();
+  if (cur && !s.isCollapsed && cur.contains(s.anchorNode) && s.toString().trim()) {
+    document.execCommand("styleWithCSS", false, true);
+    document.execCommand("foreColor", false, c);
+    document.execCommand("styleWithCSS", false, false);
+  } else if (cur) setStyle(cur, { color: c });
+}
+
 const fontOptions = () => A.fontNames().map(f => `<option value="${esc(f)}" style="font-family:'${esc(f)}'">${esc(f)}</option>`).join("")
   + `<option value="__upload">⬆ העלאת פונט משלכם…</option>`;
 function buildToolbar() {
@@ -860,7 +876,13 @@ function buildToolbar() {
     <div class="ed-tb-row">
       <span class="ed-grp"><button type="button" data-c="smaller" title="הקטנת הטקסט">A−</button><span class="ed-size">100%</span><button type="button" data-c="bigger" title="הגדלת הטקסט">A+</button></span>
       <select data-c="font" title="פונט"><option value="">פונט רגיל</option>${fonts}</select>
-      <span class="ed-grp"><input type="color" data-c="color" title="צבע: מילים מסומנות – רק הן. בלי סימון – כל הטקסט"><button type="button" data-c="color-reset" title="צבע רגיל לכל הטקסט">↺</button></span>
+      <span class="ed-grp ed-cwrap"><button type="button" data-c="colorpop" class="ed-cbtn" title="צבע: מילים מסומנות – רק הן. בלי סימון – כל הטקסט"><i class="ed-cdot"></i>▾</button><button type="button" data-c="color-reset" title="צבע רגיל לכל הטקסט">↺</button>
+        <div class="ed-cpop" hidden>
+          <small>מילים מסומנות – רק הן נצבעות. בלי סימון – כל הטקסט.</small>
+          <div class="ed-cgrid">${TEXT_COLOURS.map(c => `<button type="button" data-cset="${c}" style="background:${c}" title="${c}"></button>`).join("")}</div>
+          <div class="ed-cpal"></div>
+          <label class="ed-cmore">🎨 צבע אחר… <input type="color" data-c="color"></label>
+        </div></span>
       <span class="ed-grp"><button type="button" data-c="align-right" title="יישור לימין">ימין</button><button type="button" data-c="align-center" title="מרכוז">מרכז</button><button type="button" data-c="align-left" title="יישור לשמאל">שמאל</button><button type="button" data-c="align-justify" title="יישור לשני הצדדים">⇔</button></span>
       <button type="button" data-c="br" title="ירידת שורה בלי רווח (גם Shift+Enter)">↵ שורה</button>
       <button type="button" data-c="close" class="ed-tb-x" title="סיום העריכה (Esc)">✕</button>
@@ -954,14 +976,17 @@ function showToolbar(el) {
 }
 // On a phone-sized screen the size buttons set the size for phones only.
 const phoneText = () => cur && innerWidth < A.FREE_MIN && cur.closest(".fz") && cur.dataset.u;
-function hideToolbar() { if (tb) tb.hidden = true; cur = null; }
+function hideToolbar() { if (tb) { tb.hidden = true; tb.querySelector(".ed-cpop").hidden = true; } cur = null; }
 function updateTbState() {
   if (!cur) return;
   const s = curStyle(cur);
   tb.querySelector(".ed-size").textContent = phoneText() ? `📱 ${Math.round(LY.phoneSize(cur) * 100)}%` : `${Math.round((+s.s || 1) * 100)}%`;
   tb.querySelector(".ed-size").title = phoneText() ? "גודל הטקסט בטלפונים בלבד" : "";
   tb.querySelector("[data-c=font]").value = s.font || "";
-  tb.querySelector("[data-c=color]").value = /^#[0-9a-f]{6}$/i.test(s.color || "") ? s.color : toHex(getComputedStyle(cur).color);
+  const cc = getComputedStyle(cur).color, transparent = /rgba\(.*,\s*0\)$/.test(cc);
+  const now = /^#[0-9a-f]{6}$/i.test(s.color || "") ? s.color : transparent ? "" : toHex(cc);
+  tb.querySelector(".ed-cdot").style.background = now || "linear-gradient(90deg,#ff7a8a,#c86bff,#6f8bff)";
+  tb.querySelector("[data-c=color]").value = vivid(now) ? now : "#2563eb";
   const al = caretAlign() || s.align;
   for (const a of ["right", "center", "left", "justify"]) tb.querySelector(`[data-c=align-${a}]`).classList.toggle("on", al === a);
   for (const k of ["lh", "ps", "ls", "tsh"]) tb.querySelector(`[data-c=${k}]`).value = s[k] == null ? "" : String(s[k]);
@@ -1029,6 +1054,8 @@ function placeToolbar() {
 }
 
 function onTbClick(e) {
+  const cs = e.target.closest("[data-cset]");
+  if (cs && cur) { applyColour(cs.dataset.cset); tb.querySelector(".ed-cpop").hidden = true; updateTbState(); return; }
   const sw = e.target.closest("[data-sw]");
   if (sw && cur) { // marked words in a long text, or else the whole text
     const s = getSelection();
@@ -1062,6 +1089,11 @@ function onTbClick(e) {
   else if (c === "br") newLine(cur);
   else if (c === "close") { cur.blur(); hideToolbar(); LY.redraw(); }
   else if (c === "pal-add") addToPalette(tb.querySelector("[data-c=color]").value);
+  else if (c === "colorpop") {
+    const pop = tb.querySelector(".ed-cpop");
+    pop.hidden = !pop.hidden;
+    if (!pop.hidden) pop.querySelector(".ed-cpal").innerHTML = palette().map(x => `<button type="button" data-cset="${x}" style="background:${x}" title="צבע של האתר"></button>`).join("");
+  }
   else if (c === "mark") {
     if (getSelection().isCollapsed) return toast("קודם סמנו את המילים");
     document.execCommand("styleWithCSS", false, true);
