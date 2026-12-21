@@ -229,5 +229,12 @@
     "free": true,
     "W": 1180,
     "H": 412
+  },
+  "ev-night-is-young": {
+    "items": {
+      "title": {
+        "hov": "color"
+      }
+    }
   }
 }
