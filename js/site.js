@@ -334,6 +334,8 @@ A.applyLayout = function applyLayout(root = document) {
     fz.classList.toggle("on", on);
     if (on) { fz.style.setProperty("--W", +c.W); fz.style.setProperty("--H", +c.H || 300); }
     else fz.removeAttribute("style");
+    const card = cardOf(fz);
+    if (card) { if (on && +c.cw) card.style.setProperty("--cw", `${Math.round(+c.cw)}px`); else card.style.removeProperty("--cw"); }
     // an order chosen for phones: the area's elements become one column in that order
     fz.classList.toggle("mflat", Object.values(c.items || {}).some(it => it.m?.o != null));
     fz.querySelectorAll("[data-u]").forEach(u => {
@@ -343,6 +345,17 @@ A.applyLayout = function applyLayout(root = document) {
   });
   A.fitFree(root);
 };
+// Areas that are a card (the grey boxes of past events): what is inside stays inside.
+const cardOf = (A.cardOf = fz => (fz?.parentElement?.classList.contains("past-item") ? fz.parentElement : null));
+// x, y, w, h of an element, kept inside its card
+const fitInCard = (A.fitInCard = (fz, it, sized) => {
+  const c = lay()[fz.dataset.free] || {}, W = +c.W, H = +c.H || 300;
+  let x = +it.x || 0, y = +it.y || 0, w = +it.w, h = it.h != null ? +it.h : null;
+  w = Math.min(w, W);
+  x = clamp(x, 0, Math.max(0, W - w));
+  if (sized && h != null) { h = Math.min(h, H); y = clamp(y, 0, Math.max(0, H - h)); } else y = Math.max(0, y);
+  return { x, y, w, h };
+});
 const goodLink = h => typeof h === "string" && /^(https?:|mailto:|tel:|#|[\w-]+\.html([?#].*)?$)/i.test(h.trim());
 A.applyUnit = function applyUnit(u, it, on) {
   for (const p of UNIT_PROPS) u.style.removeProperty(p);
@@ -352,10 +365,12 @@ A.applyUnit = function applyUnit(u, it, on) {
     if (!A.edit) { u.setAttribute("role", "link"); u.tabIndex = 0; }
   } else if (u.dataset.href) { delete u.dataset.href; u.removeAttribute("role"); u.removeAttribute("tabindex"); }
   if (on && it.w != null) {
-    u.style.setProperty("--ux", Math.round(+it.x || 0));
-    u.style.setProperty("--uy", Math.round(+it.y || 0));
-    u.style.setProperty("--uw", Math.round(+it.w));
-    if (it.h != null) u.style.setProperty("--uh", Math.round(+it.h));
+    const fz = u.closest(".fz");
+    const g = cardOf(fz) ? fitInCard(fz, it, it.h != null && !u.matches("[data-t=text],[data-t=html]")) : { x: +it.x || 0, y: +it.y || 0, w: +it.w, h: it.h };
+    u.style.setProperty("--ux", Math.round(g.x));
+    u.style.setProperty("--uy", Math.round(g.y));
+    u.style.setProperty("--uw", Math.round(g.w));
+    if (g.h != null) u.style.setProperty("--uh", Math.round(+g.h));
   }
   if (on && it.z != null && it.z !== "" && !isNaN(+it.z)) u.style.setProperty("--uz", +it.z);
   if (u.tagName === "IMG") {

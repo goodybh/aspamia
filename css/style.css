@@ -374,3 +374,6 @@ body.editing #site-footer .ed-off { opacity: .45; }
 [style*="--tc:"] :is(h1, h2, h3, h4, p, li, ul, ol, strong, em, u, s, a:not(.button)):not([style*="color"]) { color: inherit !important; }
 /* icons take the size they are stretched to */
 @media (min-width: 821px) { .fz.on .x-icon { height: calc(var(--uh, 64) * 1px); } }
+
+/* past events: a card can get its own width */
+@media (min-width: 821px) { .past-item[style*="--cw"] { max-width: min(var(--cw), calc(100% - 28px)); } }

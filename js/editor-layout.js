@@ -554,6 +554,63 @@ async function removeAll() {
   await C.rerender();
 }
 
+// inside a card (past events) an element can't go past the edges
+function keepInCard(fz, u, it) {
+  if (!A.cardOf(fz) || it.w == null) return;
+  const g = A.fitInCard(fz, it, sized(u));
+  it.x = round(g.x); it.y = round(g.y); it.w = round(g.w);
+  if (g.h != null && sized(u)) it.h = round(g.h);
+}
+
+/* ---------- the size of a card (the grey boxes of past events) ---------- */
+
+document.addEventListener("pointerdown", e => {
+  const hd = e.target.closest?.(".ed-card-hd");
+  if (!hd || !A || e.button !== 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const card = hd.parentElement, fz = card.querySelector(".fz");
+  if (!makeFree(fz)) return;
+  const a = areaOf(stableCid(fz));
+  const sx = e.clientX, sy = e.clientY, w0 = card.offsetWidth, h0 = +a.H || fz.offsetHeight, s = scaleOf(fz);
+  const side = hd.dataset.cd;
+  // when the width changes, the elements inside keep their places relative to the card
+  const W0 = +a.W || w0;
+  const units = [...fz.querySelectorAll("[data-u]")].filter(u => u.closest(".fz") === fz && !u.hidden);
+  const base = units.map(u => ({ u, it: { ...itemOf(u) } }));
+  document.body.classList.add("ed-dragging");
+  const move = ev => {
+    if (side === "s") a.H = round(Math.max(120, h0 + (ev.clientY - sy) / s));
+    else { // the card stays centred: the edge follows the mouse, the other edge moves the same
+      const d = (ev.clientX - sx) * (side === "e" ? 1 : -1) * 2;
+      const W = round(Math.min(Math.max(320, w0 + d), 1400));
+      a.cw = W;
+      a.W = W;
+      const k = W / W0;
+      for (const { u, it } of base) {
+        const cur = itemOf(u);
+        if (it.w == null) continue;
+        cur.x = round((+it.x || 0) * k);
+        cur.w = round(+it.w * k);
+        if (sized(u) && it.h != null) cur.h = round(+it.h * k);
+      }
+    }
+    for (const u of fz.querySelectorAll("[data-u]")) if (u.closest(".fz") === fz && !u.hidden) keepInCard(fz, u, itemOf(u));
+    A.applyLayout(card);
+    draw();
+  };
+  const up = () => {
+    removeEventListener("pointermove", move);
+    removeEventListener("pointerup", up);
+    document.body.classList.remove("ed-dragging");
+    save();
+    A.fitFree();
+    draw();
+  };
+  addEventListener("pointermove", move);
+  addEventListener("pointerup", up);
+}, true);
+
 /* ---------- dragging: move, resize, area height, crop ---------- */
 
 function onImgDown(e) {
@@ -635,6 +692,8 @@ function drag(e, u, kind, onTap) {
       it.x = round(ccx - w / 2);
       it.y = round(ccy - (sized(u) ? hh : base.h) / 2);
     }
+    keepInCard(fz, u, it);
+    for (const g of others) keepInCard(fz, g.o, itemOf(g.o));
     A.applyUnit(u, it, true);
     showGuides(fz, guides);
     A.fitFree(fz.parentElement);
@@ -901,7 +960,14 @@ function decorateAreas() {
       ${on ? `<button type="button" data-fz="reset" title="חזרה לסידור הרגיל של האזור">↺ סידור מקורי</button>` : ""}
       ${hidden ? `<button type="button" data-fz="hidden">👁 מוסתרים (${hidden})</button>` : ""}
     </div>`);
-    if (on) fz.insertAdjacentHTML("beforeend", `<div class="ed-fz-h" contenteditable="false" title="גררו כדי לשנות את גובה האזור">⇕ גובה האזור</div>`);
+    if (on && !A.cardOf(fz)) fz.insertAdjacentHTML("beforeend", `<div class="ed-fz-h" contenteditable="false" title="גררו כדי לשנות את גובה האזור">⇕ גובה האזור</div>`);
+    // a card: handles on its sides (width) and bottom (height)
+    const card = A.cardOf(fz);
+    if (card) {
+      card.querySelectorAll(":scope > .ed-card-hd").forEach(x => x.remove());
+      card.insertAdjacentHTML("beforeend", ["e", "w", "s"].map(d =>
+        `<div class="ed-card-hd" data-cd="${d}" contenteditable="false" title="${d === "s" ? "גררו כדי לשנות את גובה המשטח" : "גררו כדי לשנות את רוחב המשטח"}"></div>`).join(""));
+    }
   });
 }
 

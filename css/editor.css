@@ -480,3 +480,14 @@ body.ed-pressing > .ed-sel-bar, body.ed-dragging > .ed-sel-bar { display: none !
 #ed-tb .ed-cgrid button:hover, #ed-tb .ed-cpal button:hover { transform: scale(1.15); box-shadow: 0 0 0 2px var(--ed); }
 .ed-cmore { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #334155; cursor: pointer; }
 .ed-cmore input { width: 34px; height: 24px; padding: 0; border: 1px solid #cbd5e1; border-radius: 5px; }
+
+/* handles of a card (past events) */
+.past-item { position: relative; }
+.ed-card-hd { position: absolute; z-index: 9; opacity: 0; transition: opacity .15s; touch-action: none; }
+.past-item:hover > .ed-card-hd, body.ed-dragging .ed-card-hd { opacity: 1; }
+.ed-card-hd[data-cd=e], .ed-card-hd[data-cd=w] { top: calc(50% - 30px); width: 12px; height: 60px; border-radius: 6px; background: var(--ed); cursor: ew-resize; box-shadow: 0 0 0 2px #fff; }
+.ed-card-hd[data-cd=e] { right: 3px; }
+.ed-card-hd[data-cd=w] { left: 3px; }
+.ed-card-hd[data-cd=s] { bottom: 3px; left: calc(50% - 30px); width: 60px; height: 12px; border-radius: 6px; background: var(--ed); cursor: ns-resize; box-shadow: 0 0 0 2px #fff; }
+@media (max-width: 820px) { .ed-card-hd { display: none; } }
+.past-item:hover { outline: 1px dashed rgba(37, 99, 235, .5); }
