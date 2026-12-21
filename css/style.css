@@ -289,7 +289,7 @@ main > [hidden] { display: none !important; }
 @media (min-width: 821px) { .fz.on .x-car { height: calc(var(--uh, 260) * 1px); margin: 0; } }
 .x-car-track {
   display: flex; gap: 10px; height: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
-  overscroll-behavior-x: contain;
+  overscroll-behavior-x: contain; margin-left: var(--cl, 0px); margin-right: var(--cr, 0px);
 }
 .x-car-track::-webkit-scrollbar { display: none; }
 .x-car-track img { flex: none; height: 100%; width: auto; max-width: none; object-fit: cover; border-radius: 6px; user-select: none; }
@@ -298,8 +298,8 @@ main > [hidden] { display: none !important; }
   background: rgba(0,0,0,.45); color: #fff; font-size: 26px; line-height: 1; cursor: pointer; opacity: .75; transition: opacity .15s;
 }
 .x-car-btn:hover { opacity: 1; }
-.x-car-next { left: 8px; }
-.x-car-prev { right: 8px; }
+.x-car-next { left: calc(var(--cl, 0px) + 8px); }
+.x-car-prev { right: calc(var(--cr, 0px) + 8px); }
 .x-car-empty { display: grid; place-items: center; width: 100%; border: 2px dashed #94a3b8; border-radius: 8px; color: #64748b; }
 /* elements placed partly outside the page don't make the page scroll sideways */
 main { overflow-x: clip; }
@@ -369,3 +369,8 @@ body.editing #site-footer .note:empty { display: block; min-width: 200px; min-he
 body.editing #site-footer .note:empty::before { content: "＋ שורה נוספת (כתובת, טלפון…)"; opacity: .6; }
 body.editing #site-footer .ed-off { opacity: .45; }
 #site-footer .copy { white-space: nowrap; }
+
+/* a text's own colour reaches the headings and paragraphs inside it (coloured words keep their colour) */
+[style*="--tc:"] :is(h1, h2, h3, h4, p, li, ul, ol, strong, em, u, s, a:not(.button)):not([style*="color"]) { color: inherit !important; }
+/* icons take the size they are stretched to */
+@media (min-width: 821px) { .fz.on .x-icon { height: calc(var(--uh, 64) * 1px); } }

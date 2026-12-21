@@ -121,6 +121,8 @@ function resetArea(fz) {
 /* ---------- selection frame + its toolbar ---------- */
 
 let box, bar, sel = null, selKey = null, mode = null; // mode: "crop" | null
+// After moving an element its toolbar stays out of the way; a click on the element brings it back.
+let quiet = false;
 const inSel = t => box.contains(t) || bar.contains(t);
 let group = new Set(); // more elements picked with Shift+click (same area), moved/aligned together
 let alignOpen = false;
@@ -159,6 +161,11 @@ export function initLayout(ctx) {
     deselect();
   }, true);
   document.addEventListener("pointerdown", onShiftPick, true);
+  document.addEventListener("pointerdown", e => {
+    if (e.button !== 0 || !desk() || inSel(e.target) || !e.target.closest?.(".fz [data-u]") || document.activeElement === e.target.closest("[data-u]")) return;
+    document.body.classList.add("ed-pressing");
+    addEventListener("pointerup", () => document.body.classList.remove("ed-pressing"), { once: true, capture: true });
+  }, true);
   document.addEventListener("mousedown", onTextDown, true);
   document.addEventListener("dblclick", e => {
     const u = e.target.closest?.("[data-u]");
@@ -174,7 +181,7 @@ export function initLayout(ctx) {
 }
 
 export function select(u) {
-  if (sel !== u) { mode = null; if (!group.has(u)) { group.clear(); markGroup(); } }
+  if (sel !== u) { mode = null; quiet = false; if (!group.has(u)) { group.clear(); markGroup(); } }
   if (group.has(u) && sel) { group.delete(u); group.add(sel); markGroup(); }
   sel = u;
   selKey = { cid: cidOf(u), label: u.dataset.u };
@@ -184,6 +191,7 @@ export function select(u) {
   refreshLayers();
 }
 export function deselect() {
+  quiet = false;
   if (mode === "crop") endCrop();
   sel = null; selKey = null; mode = null; alignOpen = false;
   group.clear();
@@ -209,7 +217,7 @@ function draw() {
   const rot = free ? +peekItem(sel).rot || 0 : 0;
   const r = free ? freeRect(sel) : unitRect(sel);
   box.hidden = false;
-  bar.hidden = false;
+  bar.hidden = quiet && mode !== "crop" && !group.size;
   Object.assign(box.style, { left: `${r.left + scrollX}px`, top: `${r.top + scrollY}px`, width: `${r.width}px`, height: `${r.height}px`, rotate: rot ? `${rot}deg` : "" });
   box.classList.toggle("img", sized(sel));
   box.classList.toggle("free", free);
@@ -638,8 +646,8 @@ function drag(e, u, kind, onTap) {
     removeEventListener("pointercancel", finish);
     document.body.classList.remove("ed-dragging");
     showGuides(fz, []);
-    if (started) { save(); A.fitFree(); draw(); }
-    else if (onTap) onTap();
+    if (started) { if (kind === "move") quiet = true; save(); A.fitFree(); draw(); }
+    else { quiet = false; draw(); if (onTap) onTap(); }
   };
   addEventListener("pointermove", move);
   addEventListener("pointerup", finish);
@@ -1284,7 +1292,7 @@ function onTextDown(e) {
   if (!again) select(u);
   const tap = () => { if (again) editAt(u, e.clientX, e.clientY); };
   if (desk()) drag(e, u, "move", tap);
-  else tap(); // phones: the mouse events of a tap come after the finger is lifted
+  else { quiet = false; draw(); tap(); } // phones: the mouse events of a tap come after the finger is lifted
 
 }
 // start writing in a text, with the cursor where it was clicked (or at the end)

@@ -114,7 +114,7 @@ const styleStr = (A.styleStr = (s, kind) => {
     if (s.ps != null && s.ps !== "" && !isNaN(+s.ps)) out.push(`--ps:${clamp(+s.ps, 0, 4)}em`);
     if (+s.ls) out.push(`letter-spacing:${clamp(+s.ls, -0.1, 0.5)}em`);
     if (TEXT_SHADOWS[s.tsh]) out.push(`text-shadow:${TEXT_SHADOWS[s.tsh]}`);
-    if (isColor(s.color)) out.push(`color:${s.color}`);
+    if (isColor(s.color)) out.push(`color:${s.color}`, "--tc:1");
     if (["right", "center", "left", "justify"].includes(s.align)) out.push(`text-align:${s.align}`);
   } else if (kind === "img") {
     if (+s.w) out.push(`width:${clamp(+s.w, 10, 100)}%`, "margin-inline:auto");
@@ -198,7 +198,7 @@ function extras(cid) {
     }
     const ed = t => (A.edit ? ` data-f="layout" data-k="${k}" data-t="${t}"` : "");
     if (x.type === "icon")
-      return `<div class="x-icon"${ed("icon")}${U(`x-${id}`)}>${svgIcon(ICONS[x.icon] ? x.icon : "star")}</div>`;
+      return `<div class="x-icon"${ed("icon")}${U(`x-${id}`)}>${svgIcon(ICONS[x.icon] ? x.icon : "star").replace("<svg ", '<svg preserveAspectRatio="none" ')}</div>`;
     if (x.type === "social") {
       const nets = arr(x.nets).filter(n => SOCIAL[n?.n] && (n.url || A.edit));
       return `<div class="x-social"${x.mono ? ' data-mono' : ""}${ed("social")}${U(`x-${id}`)}>${nets.map(n => {
@@ -450,7 +450,24 @@ A.fitFree = function fitFree(root = document) {
     fz.style.setProperty("--Hc", Math.max(H, Math.ceil(bottom)));
     fz.style.setProperty("--fs", Math.min(1, fz.clientWidth / W) || 1);
   });
+  fitStrips(root);
 };
+// A picture strip wider than the page: it scrolls inside the part that can be seen,
+// so the pictures past the edge of the page can be reached.
+function fitStrips(root = document) {
+  const main = document.getElementById("main");
+  if (!main) return;
+  const m = main.getBoundingClientRect(), vw = document.documentElement.clientWidth;
+  const lo = Math.max(m.left, 0), hi = Math.min(m.right, vw);
+  root.querySelectorAll(".x-car").forEach(car => {
+    car.style.removeProperty("--cl"); car.style.removeProperty("--cr");
+    const r = car.getBoundingClientRect(), s = r.width / (car.offsetWidth || 1) || 1;
+    const cl = Math.max(0, (lo - r.left) / s), cr = Math.max(0, (r.right - hi) / s);
+    if (cl > 1) car.style.setProperty("--cl", `${Math.round(cl)}px`);
+    if (cr > 1) car.style.setProperty("--cr", `${Math.round(cr)}px`);
+  });
+}
+A.fitStrips = fitStrips;
 let fitTimer = 0;
 let wasPhone = isPhone();
 addEventListener("resize", () => {
@@ -460,6 +477,7 @@ addEventListener("resize", () => {
   }, 80);
 });
 document.addEventListener("load", e => { if (e.target.tagName === "IMG") A.fitFree(); }, true);
+if (innerWidth < FREE_MIN) addEventListener("load", () => fitStrips());
 // Scrolling picture strips: the arrows, and the mouse near an edge moves the strip.
 document.addEventListener("click", e => {
   const b = e.target.closest(".x-car-btn");
@@ -472,7 +490,10 @@ let carHover = null;
 document.addEventListener("pointermove", e => {
   const car = e.pointerType === "mouse" && !document.body.classList.contains("ed-dragging") ? e.target.closest?.(".x-car") : null;
   if (!car) { carHover = null; return; }
-  const r = car.getBoundingClientRect(), p = (e.clientX - r.left) / r.width;
+  // only the visible part counts (a strip can be wider than the page)
+  const r = car.getBoundingClientRect(), m = document.getElementById("main")?.getBoundingClientRect() || { left: 0, right: innerWidth };
+  const left = Math.max(r.left, m.left, 0), right = Math.min(r.right, m.right, document.documentElement.clientWidth);
+  const p = right > left ? (e.clientX - left) / (right - left) : 0.5;
   const v = p < 0.3 ? -(0.3 - p) / 0.3 : p > 0.7 ? (p - 0.7) / 0.3 : 0; // -1 … 1
   const run = !carHover;
   carHover = { tr: car.querySelector(".x-car-track"), v };

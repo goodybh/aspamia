@@ -461,3 +461,6 @@ body.ed-grid .fz.on > .fz-in {
 .ed-hist-row { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 6px 8px; border-bottom: 1px solid #e2e8f0; font-size: 14px; }
 .ed-kinds .ed-paste { background: #ecfdf5; border-color: #6ee7b7; }
 .ed-row-in { display: inline-flex; gap: 6px; align-items: center; }
+
+/* no toolbar in the way while pressing / dragging an element */
+body.ed-pressing > .ed-sel-bar, body.ed-dragging > .ed-sel-bar { display: none !important; }
