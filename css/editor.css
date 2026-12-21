@@ -491,3 +491,12 @@ body.ed-pressing > .ed-sel-bar, body.ed-dragging > .ed-sel-bar { display: none !
 .ed-card-hd[data-cd=s] { bottom: 3px; left: calc(50% - 30px); width: 60px; height: 12px; border-radius: 6px; background: var(--ed); cursor: ns-resize; box-shadow: 0 0 0 2px #fff; }
 @media (max-width: 820px) { .ed-card-hd { display: none; } }
 .past-item:hover { outline: 1px dashed rgba(37, 99, 235, .5); }
+
+/* gradients in the colour palette */
+.ed-ggrid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+#ed-tb .ed-ggrid button { width: 30px; height: 22px; padding: 0; border-radius: 6px; border: 1px solid rgba(0,0,0,.18); }
+#ed-tb .ed-ggrid button:hover { transform: scale(1.12); box-shadow: 0 0 0 2px var(--ed); }
+#ed-tb .ed-ggrid .ed-gnone { background: #fff; color: #64748b; font-size: 12px; }
+.ed-gmine { display: flex; align-items: center; gap: 4px; font-size: 12.5px; color: #334155; flex-wrap: wrap; }
+.ed-gmine input { width: 30px; height: 22px; padding: 0; border: 1px solid #cbd5e1; border-radius: 5px; }
+#ed-tb .ed-gmine button { border: 1px solid #cbd5e1; background: #f8fafc; }

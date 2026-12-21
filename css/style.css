@@ -377,3 +377,12 @@ body.editing #site-footer .ed-off { opacity: .45; }
 
 /* past events: a card can get its own width */
 @media (min-width: 821px) { .past-item[style*="--cw"] { max-width: min(var(--cw), calc(100% - 28px)); } }
+
+/* gradient text (chosen in the editor): --g1 … --g4 */
+[style*="--g1:"] {
+  background-image: linear-gradient(to left, var(--g1), var(--g2, var(--g1)), var(--g3, var(--g2, var(--g1))), var(--g4, var(--g3, var(--g2, var(--g1)))));
+  -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-fill-color: transparent;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+[style*="--g1:"] :is(h1, h2, h3, h4, p, li, ul, ol, strong, em, u, s, span, a:not(.button)):not([style*="color"]):not([style*="--g1:"]) { color: transparent !important; -webkit-text-fill-color: transparent; }
+[style*="--g1:"] [style*="color:"]:not([style*="--g1:"]) { -webkit-text-fill-color: currentColor; }

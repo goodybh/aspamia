@@ -858,6 +858,34 @@ const TEXT_COLOURS = ["#000000", "#434343", "#777777", "#b7b7b7", "#e5e5e5", "#f
   "#ff8f8f", "#ffc285", "#fff17a", "#8ee6a0", "#8ae8ff", "#9bb8ff", "#c9adff", "#ffa3dc",
   "#8b0000", "#a34a00", "#8a6d00", "#14532d", "#0e5f73", "#1e3a8a", "#4c1d95", "#8a1450"];
 const vivid = hex => { const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || ""); if (!m) return false; const v = m.slice(1).map(x => parseInt(x, 16)); return Math.max(...v) - Math.min(...v) > 60; };
+const GRADIENTS = [["#ff7a8a", "#c86bff", "#6f8bff"], ["#8d0f5b", "#c41239"], ["#c41239", "#ff8a00"], ["#f12711", "#f5af19"],
+  ["#7f00ff", "#e100ff"], ["#2193b0", "#6dd5ed"], ["#00b09b", "#96c93d"], ["#b8860b", "#ffe082", "#b8860b"],
+  ["#e60000", "#ffd400", "#16a34a", "#2563eb"], ["#ffffff", "#c9adff"], ["#232526", "#7a7a7a"], ["#ff9a9e", "#fecfef"]];
+// marked words (or, nothing marked, the whole text) get a gradient
+function applyGradient(stops) {
+  if (!cur) return;
+  const s = getSelection();
+  if (!(s.rangeCount && cur.contains(s.anchorNode) && !s.isCollapsed) && savedRange && !savedRange.collapsed) restoreRange();
+  if (!s.isCollapsed && cur.contains(s.anchorNode) && s.toString().trim()) {
+    // the browser marks the words with a temporary colour; those elements get the gradient instead
+    document.execCommand("styleWithCSS", false, true);
+    document.execCommand("foreColor", false, "#010203");
+    document.execCommand("styleWithCSS", false, false);
+    const done = [];
+    for (const el of cur.querySelectorAll("[style]")) {
+      if (el.style.color !== "rgb(1, 2, 3)") continue;
+      el.style.removeProperty("color");
+      for (let i = 1; i <= 4; i++) { if (stops && stops[i - 1]) el.style.setProperty(`--g${i}`, stops[i - 1]); else el.style.removeProperty(`--g${i}`); }
+      done.push(el);
+    }
+    // one smooth gradient: the marked parts inside it don't get their own; old gradients inside are dropped too
+    for (const el of done) {
+      el.querySelectorAll("[style]").forEach(d => { for (let i = 1; i <= 4; i++) d.style.removeProperty(`--g${i}`); d.style.removeProperty("color"); });
+    }
+    for (const el of cur.querySelectorAll("[style]")) if (!el.getAttribute("style").trim()) el.removeAttribute("style");
+    cur.dispatchEvent(new Event("input", { bubbles: true }));
+  } else setStyle(cur, { grad: stops || "", color: "" });
+}
 // colour the marked words, or (nothing marked) the whole text
 function applyColour(c) {
   const s = getSelection();
@@ -865,7 +893,7 @@ function applyColour(c) {
     document.execCommand("styleWithCSS", false, true);
     document.execCommand("foreColor", false, c);
     document.execCommand("styleWithCSS", false, false);
-  } else if (cur) setStyle(cur, { color: c });
+  } else if (cur) setStyle(cur, { color: c, grad: "" });
 }
 
 const fontOptions = () => A.fontNames().map(f => `<option value="${esc(f)}" style="font-family:'${esc(f)}'">${esc(f)}</option>`).join("")
@@ -882,6 +910,11 @@ function buildToolbar() {
           <div class="ed-cgrid">${TEXT_COLOURS.map(c => `<button type="button" data-cset="${c}" style="background:${c}" title="${c}"></button>`).join("")}</div>
           <div class="ed-cpal"></div>
           <label class="ed-cmore">🎨 צבע אחר… <input type="color" data-c="color"></label>
+          <small>מעבר צבעים (גרדיאנט)</small>
+          <div class="ed-ggrid">${GRADIENTS.map(g => `<button type="button" data-gset="${g.join(",")}" style="background:linear-gradient(to left, ${g.join(",")})" title="מעבר צבעים"></button>`).join("")}
+            <button type="button" data-c="gnone" class="ed-gnone" title="בלי מעבר צבעים">✕</button></div>
+          <div class="ed-gmine">משלי: <input type="color" data-g="1" value="#ff7a8a"> ← <input type="color" data-g="2" value="#c86bff"> ← <input type="color" data-g="3" value="#6f8bff">
+            <button type="button" data-c="gapply">החלה</button></div>
         </div></span>
       <span class="ed-grp"><button type="button" data-c="align-right" title="יישור לימין">ימין</button><button type="button" data-c="align-center" title="מרכוז">מרכז</button><button type="button" data-c="align-left" title="יישור לשמאל">שמאל</button><button type="button" data-c="align-justify" title="יישור לשני הצדדים">⇔</button></span>
       <button type="button" data-c="br" title="ירידת שורה בלי רווח (גם Shift+Enter)">↵ שורה</button>
@@ -985,7 +1018,7 @@ function updateTbState() {
   tb.querySelector("[data-c=font]").value = s.font || "";
   const cc = getComputedStyle(cur).color, transparent = /rgba\(.*,\s*0\)$/.test(cc);
   const now = /^#[0-9a-f]{6}$/i.test(s.color || "") ? s.color : transparent ? "" : toHex(cc);
-  tb.querySelector(".ed-cdot").style.background = now || "linear-gradient(90deg,#ff7a8a,#c86bff,#6f8bff)";
+  tb.querySelector(".ed-cdot").style.background = Array.isArray(s.grad) ? `linear-gradient(to left, ${s.grad.join(",")})` : now || "linear-gradient(90deg,#ff7a8a,#c86bff,#6f8bff)";
   tb.querySelector("[data-c=color]").value = vivid(now) ? now : "#2563eb";
   const al = caretAlign() || s.align;
   for (const a of ["right", "center", "left", "justify"]) tb.querySelector(`[data-c=align-${a}]`).classList.toggle("on", al === a);
@@ -1056,6 +1089,13 @@ function placeToolbar() {
 function onTbClick(e) {
   const cs = e.target.closest("[data-cset]");
   if (cs && cur) { applyColour(cs.dataset.cset); tb.querySelector(".ed-cpop").hidden = true; updateTbState(); return; }
+  const gs = e.target.closest("[data-gset]");
+  if (gs && cur) { applyGradient(gs.dataset.gset.split(",")); tb.querySelector(".ed-cpop").hidden = true; updateTbState(); return; }
+  if (e.target.closest("[data-c=gapply]") && cur) {
+    applyGradient([...tb.querySelectorAll("[data-g]")].map(i => i.value));
+    tb.querySelector(".ed-cpop").hidden = true; updateTbState(); return;
+  }
+  if (e.target.closest("[data-c=gnone]") && cur) { applyGradient(null); tb.querySelector(".ed-cpop").hidden = true; updateTbState(); return; }
   const sw = e.target.closest("[data-sw]");
   if (sw && cur) { // marked words in a long text, or else the whole text
     const s = getSelection();
@@ -1092,6 +1132,7 @@ function onTbClick(e) {
   else if (c === "colorpop") {
     const pop = tb.querySelector(".ed-cpop");
     pop.hidden = !pop.hidden;
+    if (!pop.hidden) saveRange();
     if (!pop.hidden) pop.querySelector(".ed-cpal").innerHTML = palette().map(x => `<button type="button" data-cset="${x}" style="background:${x}" title="צבע של האתר"></button>`).join("");
   }
   else if (c === "mark") {
@@ -1224,6 +1265,8 @@ const spanStyle = el => {
   if (c) out.push(`color:${c}`);
   if (bg && !/transparent|rgba\(0, 0, 0, 0\)/.test(bg)) out.push(`background-color:${bg}`);
   if (/underline/.test(el.style?.textDecoration || el.style?.textDecorationLine || "")) out.push("text-decoration:underline");
+  // words with a gradient
+  for (let i = 1; i <= 4; i++) { const g = el.style?.getPropertyValue(`--g${i}`).trim(); if (g && /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\))$/i.test(g)) out.push(`--g${i}:${g}`); }
   // a line of a short text with its own alignment
   if (el.style?.display === "block" && /^(right|center|left|justify)$/.test(el.style.textAlign)) out.push("display:block", `text-align:${el.style.textAlign}`);
   return out.join(";");

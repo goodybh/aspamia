@@ -50,7 +50,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const clamp = (n, lo, hi) => Math.min(Math.max(n, lo), hi);
 // A short text (title, tagline…): plain text with line breaks, or – once styled in the editor – a little HTML.
 const RICH_OK = new Set(["STRONG", "EM", "B", "I", "U", "S", "SPAN", "BR", "A", "P", "UL", "OL", "LI"]);
-const STYLE_OK = ["color", "background-color", "text-decoration", "text-decoration-line", "text-align", "display"];
+const STYLE_OK = ["color", "background-color", "text-decoration", "text-decoration-line", "text-align", "display", "--g1", "--g2", "--g3", "--g4"];
 const isRich = s => /<\/?[a-z][^>]*>/i.test(String(s ?? ""));
 function richText(s) {
   const tpl = document.createElement("template");
@@ -63,7 +63,8 @@ function richText(s) {
       if (!RICH_OK.has(c.tagName)) { c.replaceWith(...c.childNodes); continue; }
       for (const at of [...c.attributes]) {
         if (at.name === "style") {
-          const keep = STYLE_OK.filter(k => c.style.getPropertyValue(k) && (k !== "display" || c.style.display === "block")).map(k => `${k}:${c.style.getPropertyValue(k)}`).join(";");
+          const keep = STYLE_OK.filter(k => { const v = c.style.getPropertyValue(k).trim(); return v && (k !== "display" || v === "block") && (!k.startsWith("--g") || /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\))$/i.test(v)); })
+            .map(k => `${k}:${c.style.getPropertyValue(k).trim()}`).join(";");
           if (keep) c.setAttribute("style", keep); else c.removeAttribute("style");
         } else if (!(at.name === "href" && c.tagName === "A" && /^(https?:|mailto:|tel:|#|[\w-]+\.html)/i.test(at.value))) c.removeAttribute(at.name);
       }
@@ -115,6 +116,8 @@ const styleStr = (A.styleStr = (s, kind) => {
     if (+s.ls) out.push(`letter-spacing:${clamp(+s.ls, -0.1, 0.5)}em`);
     if (TEXT_SHADOWS[s.tsh]) out.push(`text-shadow:${TEXT_SHADOWS[s.tsh]}`);
     if (isColor(s.color)) out.push(`color:${s.color}`, "--tc:1");
+    // a gradient over the whole text: --g1 … --g4
+    if (Array.isArray(s.grad)) s.grad.filter(isColor).slice(0, 4).forEach((c, i) => out.push(`--g${i + 1}:${c}`));
     if (["right", "center", "left", "justify"].includes(s.align)) out.push(`text-align:${s.align}`);
   } else if (kind === "img") {
     if (+s.w) out.push(`width:${clamp(+s.w, 10, 100)}%`, "margin-inline:auto");
