@@ -50,7 +50,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const clamp = (n, lo, hi) => Math.min(Math.max(n, lo), hi);
 // A short text (title, tagline…): plain text with line breaks, or – once styled in the editor – a little HTML.
 const RICH_OK = new Set(["STRONG", "EM", "B", "I", "U", "S", "SPAN", "BR", "A", "P", "UL", "OL", "LI"]);
-const STYLE_OK = ["color", "background-color", "text-decoration", "text-decoration-line"];
+const STYLE_OK = ["color", "background-color", "text-decoration", "text-decoration-line", "text-align", "display"];
 const isRich = s => /<\/?[a-z][^>]*>/i.test(String(s ?? ""));
 function richText(s) {
   const tpl = document.createElement("template");
@@ -63,7 +63,7 @@ function richText(s) {
       if (!RICH_OK.has(c.tagName)) { c.replaceWith(...c.childNodes); continue; }
       for (const at of [...c.attributes]) {
         if (at.name === "style") {
-          const keep = STYLE_OK.filter(k => c.style.getPropertyValue(k)).map(k => `${k}:${c.style.getPropertyValue(k)}`).join(";");
+          const keep = STYLE_OK.filter(k => c.style.getPropertyValue(k) && (k !== "display" || c.style.display === "block")).map(k => `${k}:${c.style.getPropertyValue(k)}`).join(";");
           if (keep) c.setAttribute("style", keep); else c.removeAttribute("style");
         } else if (!(at.name === "href" && c.tagName === "A" && /^(https?:|mailto:|tel:|#|[\w-]+\.html)/i.test(at.value))) c.removeAttribute(at.name);
       }
