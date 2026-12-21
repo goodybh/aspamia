@@ -22,7 +22,7 @@
     },
     {
       "slug": "night-is-young",
-      "title": "<span style=\"color:rgb(138, 20, 80)\">ישנם לילות כאלה</span>",
+      "title": "<span style=\"--g1:#2193b0;--g2:#6dd5ed\">ישנם לילות כאלה</span>",
       "subtitle": "משחק תיאטרלי על אמנות, יצירה וייאוש במועדון לילה בוהמייני.",
       "show": true,
       "background": "",
@@ -64,7 +64,7 @@
     },
     {
       "slug": "hell-is-other-people",
-      "title": "הגיהינום הוא הזולת",
+      "title": "<span style=\"--g1:#8d0f5b;--g2:#c41239\">הגיהינום הוא הזולת</span>",
       "subtitle": "משחק דרמתי על אנושיות ועל הניסיון לשמור עליה.",
       "show": true,
       "background": "/images/hell-bg-wall.jpg",
