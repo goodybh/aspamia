@@ -4,9 +4,31 @@
   "text_scale": 1,
   "sections": {
     "past_page": {
-      "type": "image",
+      "type": "color",
       "dim": 0.45,
-      "image": "/images/untitled-design-mxd1dgry.jpg"
+      "image": "/images/untitled-design-mxrbz0zi.jpg",
+      "c1": "#ffffff",
+      "c2": "#c41239"
+    },
+    "page_larp": {
+      "type": "gradient",
+      "dim": 0.45,
+      "c1": "#000000",
+      "c2": "#c41239",
+      "text": "light"
     }
-  }
+  },
+  "fonts": [
+    {
+      "name": "AsfamiaOriginal Regular (1)",
+      "src": "/fonts/asfamiaoriginal-regular-1-mxrxkvfz.woff"
+    }
+  ],
+  "palette": [
+    "#8d0f5b",
+    "#c41239",
+    "#ffffff",
+    "#000000",
+    "#f1ecf2"
+  ]
 }
