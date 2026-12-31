@@ -236,7 +236,8 @@
       "title": {
         "x": 40,
         "y": 31,
-        "w": 412
+        "w": 412,
+        "href": "event.html?e=red-moon"
       },
       "desc": {
         "x": 40,
@@ -260,7 +261,8 @@
       "title": {
         "x": 40,
         "y": 59,
-        "w": 412
+        "w": 412,
+        "href": "event.html?e=revolution-of-joy"
       },
       "desc": {
         "x": 34,
@@ -352,7 +354,8 @@
       "title": {
         "x": 40,
         "y": 40,
-        "w": 412
+        "w": 412,
+        "href": "event.html?e=hell-is-other-people"
       },
       "desc": {
         "x": 18,
@@ -381,7 +384,8 @@
       "title": {
         "x": 49,
         "y": 57,
-        "w": 412
+        "w": 412,
+        "href": "event.html?e=engolement"
       },
       "desc": {
         "x": 35,
@@ -428,7 +432,8 @@
       "title": {
         "x": 40,
         "y": 81,
-        "w": 412
+        "w": 412,
+        "href": "event.html?e=night-is-young"
       },
       "desc": {
         "x": 27,
@@ -480,7 +485,8 @@
       "title": {
         "x": 39,
         "y": 22,
-        "w": 411
+        "w": 411,
+        "href": "event.html?e=aurora"
       },
       "desc": {
         "x": 39,

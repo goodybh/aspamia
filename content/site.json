@@ -7,5 +7,44 @@
   "kofi_url": "https://ko-fi.com/aspamia",
   "kofi_text": "רוצים לתמוך בעבודה שלנו? קנו לנו Ko-fi!",
   "newsletter_text": "הרשמה לרשימת התפוצה",
-  "newsletter_url": ""
+  "newsletter_url": "",
+  "menu": [
+    {
+      "label": "עמוד ראשי",
+      "href": "index.html"
+    },
+    {
+      "label": "אירועי עבר",
+      "href": "past-events.html",
+      "sub": [
+        {
+          "href": "event.html?e=engolement"
+        },
+        {
+          "href": "event.html?e=night-is-young"
+        },
+        {
+          "href": "event.html?e=revolution-of-joy"
+        },
+        {
+          "href": "event.html?e=hell-is-other-people"
+        },
+        {
+          "href": "event.html?e=red-moon"
+        },
+        {
+          "href": "event.html?e=aurora"
+        }
+      ]
+    },
+    {
+      "label": "האירועים שלנו",
+      "href": "events.html",
+      "kind": "events"
+    },
+    {
+      "label": "מה זה משחק תפקידים חי",
+      "href": "what-is-larp.html"
+    }
+  ]
 }
