@@ -386,3 +386,7 @@ body.editing #site-footer .ed-off { opacity: .45; }
 }
 [style*="--g1:"] :is(h1, h2, h3, h4, p, li, ul, ol, strong, em, u, s, span, a:not(.button)):not([style*="color"]):not([style*="--g1:"]) { color: transparent !important; -webkit-text-fill-color: transparent; }
 [style*="--g1:"] [style*="color:"]:not([style*="--g1:"]) { -webkit-text-fill-color: currentColor; }
+
+/* a whole heading / line that is a link */
+.u-link, body.dark .u-link { color: inherit; text-decoration: underline 1px; text-underline-offset: .2em; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); transition: text-decoration-color .15s; }
+.u-link:hover, .u-link:focus-visible { text-decoration-color: currentColor; text-decoration-thickness: 2px; }

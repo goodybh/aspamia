@@ -334,8 +334,9 @@ export async function start(a) {
   buildBar();
   buildToolbar();
   bindEvents();
+  A.fetchJSON("pages").then(d => { A.files.pages ||= d; }).catch(() => {});
   LY.initLayout({
-    A, h, touch, getPath, setPath, rerender, toast, modal, confirmBox, pickImage, imgOpts, fixUrl,
+    A, h, touch, getPath, setPath, rerender, toast, modal, confirmBox, pickImage, imgOpts, fixUrl, linkPicker, bindLinkPicker,
     lastPick: () => lastDims, editButton: a => openButtonForm(a),
   });
 }
@@ -814,6 +815,7 @@ function renderPanel() {
       if (!/^[a-z0-9-]+$/.test(v)) { msg.textContent = "רק אותיות אנגליות קטנות, ספרות ומקפים"; msg.className = "ed-small ed-err"; return; }
       if (evs.some((x, i) => x.slug === v && i !== A.eventIndex)) { msg.textContent = "כבר יש אירוע עם הכתובת הזאת"; msg.className = "ed-small ed-err"; return; }
       LY.renameArea(`ev-${evs[A.eventIndex].slug}`, `ev-${v}`);
+      renameLinks(A.eventHref(evs[A.eventIndex]), A.eventHref({ slug: v }));
       evs[A.eventIndex].slug = v;
       touch("events");
       history.replaceState(null, "", `event.html?e=${encodeURIComponent(v)}`);
@@ -916,7 +918,7 @@ function buildToolbar() {
           <div class="ed-gmine">משלי: <input type="color" data-g="1" value="#ff7a8a"> ← <input type="color" data-g="2" value="#c86bff"> ← <input type="color" data-g="3" value="#6f8bff">
             <button type="button" data-c="gapply">החלה</button></div>
         </div></span>
-      <span class="ed-grp"><button type="button" data-c="align-right" title="יישור לימין">ימין</button><button type="button" data-c="align-center" title="מרכוז">מרכז</button><button type="button" data-c="align-left" title="יישור לשמאל">שמאל</button><button type="button" data-c="align-justify" title="יישור לשני הצדדים">⇔</button></span>
+      <span class="ed-grp"><button type="button" data-c="align-right" title="יישור לימין">ימין</button><button type="button" data-c="align-center" title="מרכוז">מרכז</button><button type="button" data-c="align-left" title="יישור לשמאל">שמאל</button><button type="button" data-c="align-justify" title="יישור לשני הצדדים: כל השורות באותו אורך, חוץ מהשורה האחרונה של כל פסקה">שני הצדדים</button></span>
       <button type="button" data-c="br" title="ירידת שורה בלי רווח (גם Shift+Enter)">↵ שורה</button>
       <button type="button" data-c="close" class="ed-tb-x" title="סיום העריכה (Esc)">✕</button>
     </div>
@@ -1186,24 +1188,52 @@ function showForm(html, handlers) {
     if (e.key === "Enter") { e.preventDefault(); form.querySelector("[data-fa=ok]").click(); }
     if (e.key === "Escape") { e.preventDefault(); closeForm(); restoreRange(); }
   };
+  // a page chosen for a new button also gives it its text
+  bindLinkPicker(form, name => { const x = form.querySelector("[data-n=text]"); if (x && (!x.value.trim() || x.value === "כפתור חדש")) x.value = name; });
   placeToolbar();
-  form.querySelector("input")?.focus();
+  form.querySelector("input:not([hidden])")?.focus();
+}
+
+const pageGroups = () => [
+  ["עמודים באתר", [["index.html", "עמוד ראשי"], ["events.html", "האירועים שלנו"], ["past-events.html", "אירועי עבר"], ["what-is-larp.html", "מה זה משחק תפקידים חי"],
+    ...arr(A.files.pages?.pages).map(pg => [`page.html?p=${pg.id}`, A.plain(pg.title)])]],
+  ["עמודים של אירועים", arr(A.files.events?.events).map(ev => [A.eventHref(ev), A.plain(ev.title)])]];
+const pageName = href => pageGroups().flatMap(g => g[1]).find(([h]) => h === href)?.[1] || "";
+const pageOptions = value => pageGroups().filter(g => g[1].length).map(([name, list]) => `<optgroup label="${name}">${list.map(([h, l]) =>
+  `<option value="${esc(h)}"${h === value ? " selected" : ""}>${esc(l)}</option>`).join("")}</optgroup>`).join("");
+function linkPicker(value, label) {
+  const v = /^https?:\/\/$/.test(value || "") ? "" : value || "", ours = !!pageName(v);
+  return `<label class="ed-lp">${label}
+    <select data-lp><option value=""${v ? "" : " selected"}>בחירת עמוד באתר…</option>${pageOptions(v)}<option value="__url"${v && !ours ? " selected" : ""}>כתובת אחרת (אתר אחר, מייל)…</option></select>
+    <input data-n="url" dir="ltr" value="${esc(v)}" placeholder="https://…  או כתובת מייל"${v && !ours ? "" : " hidden"}></label>`;
+}
+// onPick(name): a page was chosen
+function bindLinkPicker(root, onPick) {
+  const s = root.querySelector("[data-lp]"), i = root.querySelector("[data-n=url]");
+  if (!s) return;
+  s.addEventListener("change", () => {
+    const other = s.value === "__url";
+    i.hidden = !other;
+    i.value = other ? "" : s.value;
+    if (other) i.focus();
+    else if (s.value) onPick?.(pageName(s.value));
+  });
 }
 
 function openLinkForm() {
   saveRange();
   const node = savedRange?.startContainer;
   const a = (node?.nodeType === 3 ? node.parentElement : node)?.closest?.("a:not(.button)");
-  showForm(`<label>לאן הקישור מוביל <input data-n="url" dir="ltr" placeholder="https://…  או כתובת מייל" value="${a ? esc(a.getAttribute("href")) : ""}"></label>
+  showForm(`${linkPicker(a ? a.getAttribute("href") : "", "לאן הקישור מוביל")}
     <button type="button" data-fa="ok" class="ed-primary">${a ? "עדכון" : "הוספת קישור"}</button>
     ${a ? `<button type="button" data-fa="unlink">הסרת הקישור</button>` : ""}
     <button type="button" data-fa="cancel">ביטול</button>`, {
     ok: v => {
       const url = fixUrl(v.url);
-      if (!url) { toast("כתבו לאן הקישור מוביל", "error"); return false; }
+      if (!url) { toast("בחרו עמוד או כתבו כתובת", "error"); return false; }
       if (a) { a.setAttribute("href", url); sync(cur); return; }
       restoreRange();
-      if (getSelection().isCollapsed) document.execCommand("insertHTML", false, `<a href="${esc(url)}">${esc(v.url.trim())}</a>&nbsp;`);
+      if (getSelection().isCollapsed) document.execCommand("insertHTML", false, `<a href="${esc(url)}">${esc(pageName(url) || v.url.trim())}</a>&nbsp;`);
       else document.execCommand("createLink", false, url);
     },
     unlink: () => { a.replaceWith(...a.childNodes); sync(cur); },
@@ -1224,7 +1254,7 @@ function openButtonForm(existing) {
   const seg = (name, opts, val) => `<span class="ed-seg" data-n="${name}">${opts.map(([v, l]) =>
     `<button type="button" data-v="${v}" class="${val === v ? "on" : ""}">${l}</button>`).join("")}</span>`;
   showForm(`<label>מה כתוב על הכפתור <input data-n="text" value="${esc(a ? a.textContent : "")}" placeholder="למשל: להרשמה"></label>
-    <label>לאן הוא מוביל <input data-n="url" dir="ltr" value="${a ? esc(a.getAttribute("href")) : ""}" placeholder="https://…"></label>
+    ${linkPicker(a ? a.getAttribute("href") : "", "לאן הוא מוביל")}
     ${seg("color", [["", "צבעוני"], ["dark", "כהה"], ["light", "בהיר"]], color)}
     ${seg("size", [["small", "קטן"], ["", "רגיל"], ["large", "גדול"]], size)}
     ${seg("shape", [["sq", "פינות חדות"], ["", "מעוגל"], ["pill", "עגול"]], shape)}
@@ -1236,7 +1266,7 @@ function openButtonForm(existing) {
     <button type="button" data-fa="cancel">ביטול</button>`, {
     ok: v => {
       const url = fixUrl(v.url), text = v.text.trim();
-      if (!text || !url) { toast("צריך גם טקסט וגם כתובת לכפתור", "error"); return false; }
+      if (!text || !url || /^https?:\/\/$/.test(url)) { toast("צריך טקסט לכפתור, ולבחור לאן הוא מוביל", "error"); return false; }
       const c = ["button", v.color, v.size, v.shape, v.hov && `hv-${v.hov}`, v.icon && `ic-${v.icon}`].filter(Boolean).join(" ");
       const st = v.own ? `--bc:${v.bc};--bt:${v.bt}` : "";
       if (a) { a.textContent = text; a.setAttribute("href", url); a.className = c; if (st) a.setAttribute("style", st); else a.removeAttribute("style"); sync(cur); return; }
@@ -1598,81 +1628,118 @@ async function uploadFont() {
 
 /* ---------- menu and pages ---------- */
 
-const pageLinks = () => [["index.html", "עמוד ראשי"], ["events.html", "האירועים שלנו"], ["past-events.html", "אירועי עבר"], ["what-is-larp.html", "מה זה משחק תפקידים חי"],
-  ...arr(A.files.pages?.pages).map(pg => [`page.html?p=${pg.id}`, `עמוד: ${A.plain(pg.title)}`]),
-  ...arr(A.files.events?.events).map(ev => [`event.html?e=${encodeURIComponent(ev.slug)}`, `אירוע: ${A.plain(ev.title)}`])];
+function renameLinks(from, to) {
+  let menu = false, lay = false;
+  for (const m of arr(A.files.site.menu)) for (const x of [m, ...arr(m.sub)]) if (x.href === from) { x.href = to; menu = true; }
+  for (const area of Object.values(A.files.layout || {})) for (const it of Object.values(area?.items || {})) if (it.href === from) { it.href = to; lay = true; }
+  if (menu) touch("site");
+  if (lay) touch("layout");
+}
 async function openMenu() {
   A.files.pages ||= await A.fetchJSON("pages");
-  const site = A.files.site;
-  const before = JSON.stringify(site.menu || null);
-  // one flat list: top items and sub-items (marked "↳")
-  let rows = [];
-  for (const m of (Array.isArray(site.menu) && site.menu.length ? site.menu : A.DEFAULT_MENU)) {
-    rows.push({ label: m.label, href: m.href, hide: !!m.hide, kind: m.kind, sub: false });
-    for (const s of arr(m.sub)) rows.push({ label: s.label, href: s.href, hide: !!s.hide, sub: true });
-  }
-  const links = pageLinks();
-  const rowHTML = (r, i) => `<div class="ed-menu-row${r.sub ? " sub" : ""}${r.hide ? " off" : ""}" data-i="${i}">
-      <input data-m="label" value="${esc(r.label || "")}" placeholder="שם בתפריט">
-      <select data-m="href"><option value="">— לאן? —</option>${links.map(([h, l]) => `<option value="${esc(h)}"${h === r.href ? " selected" : ""}>${esc(l)}</option>`).join("")}
-        ${r.href && !links.some(([h]) => h === r.href) ? `<option value="${esc(r.href)}" selected>${esc(r.href)}</option>` : ""}<option value="__url">קישור חיצוני…</option></select>
-      <button type="button" data-mb="sub" title="${r.sub ? "פריט ראשי" : "תת-פריט (נפתח מתחת לפריט שמעליו)"}" ${r.kind === "events" ? "disabled" : ""}>${r.sub ? "⇤" : "↳"}</button>
+  const site = A.files.site, evTitle = href => { const ev = arr(A.files.events?.events).find(e => A.eventHref(e) === href); return ev ? A.plain(ev.title) : ""; };
+  // a tree: the entries of the menu, each with its sub-pages
+  const tree = structuredClone(A.menuItems(site, A.files.events, true));
+  const clean = () => tree.map(m => {
+    const one = x => {
+      const label = (x.label || "").trim();
+      return { ...(x.event && (!label || label === evTitle(x.href)) ? {} : { label: label || pageName(x.href) || "ללא שם" }), href: x.href || "#", ...(x.hide ? { hide: true } : {}), ...(x.kind ? { kind: x.kind } : {}) };
+    };
+    const sub = m.sub.filter(x => x.label?.trim() || x.href !== "#").map(one);
+    return { ...one(m), ...(sub.length ? { sub } : {}) };
+  }).filter(m => m.label || m.href !== "#");
+  const before = JSON.stringify(clean());
+  const at = path => { const [i, j] = path.split(".").map(Number); return j == null || Number.isNaN(j) ? { list: tree, i, r: tree[i], top: true, p: i } : { list: tree[i].sub, i: j, r: tree[i].sub[j], top: false, p: i }; };
+  const rowHTML = (r, path, top) => {
+    const p = +path.split(".")[0], ext = r.ext || (r.href && r.href !== "#" && !pageName(r.href));
+    return `<div class="ed-menu-row${top ? "" : " ed-sub"}${r.hide || r.off ? " off" : ""}" data-path="${path}">
+      <input data-m="label" value="${esc(r.label || "")}" placeholder="שם בתפריט" aria-label="שם בתפריט">
+      ${r.event ? "" : `<select data-m="href" aria-label="לאן מוביל"><option value="">— לאן? —</option>${pageOptions(r.href)}<option value="__url"${ext ? " selected" : ""}>כתובת אחרת…</option></select>`}
+      <select data-m="under" class="ed-under" aria-label="מקום בתפריט" title="עמוד עצמאי בתפריט, או תת-עמוד של עמוד אחר"${r.kind === "events" ? " disabled" : ""}>
+        <option value="">עמוד עצמאי</option>${tree.map((m, i) => (m === r ? "" : `<option value="${i}"${!top && i === p ? " selected" : ""}>תת-עמוד של ${esc(m.label || "ללא שם")}</option>`)).join("")}</select>
       <button type="button" data-mb="up" title="למעלה">▲</button><button type="button" data-mb="down" title="למטה">▼</button>
-      <button type="button" data-mb="hide" title="${r.hide ? "להציג" : "להסתיר"}">${r.hide ? "🙈" : "👁"}</button>
-      <button type="button" data-mb="del" class="ed-danger" title="הסרה מהתפריט" ${r.kind === "events" ? "disabled" : ""}>🗑</button>
-      ${r.kind === "events" ? `<small class="ed-small">האירועים מופיעים מתחת אוטומטית</small>` : ""}</div>`;
+      <button type="button" data-mb="hide" title="${r.hide ? "להציג בתפריט" : "להסתיר מהתפריט"}">${r.hide ? "🙈" : "👁"}</button>
+      ${r.event || r.kind === "events" ? "" : `<button type="button" data-mb="del" class="ed-danger" title="הסרה מהתפריט">🗑</button>`}
+      ${ext ? `<input data-m="url" dir="ltr" value="${esc(r.href === "#" ? "" : r.href)}" placeholder="https://…" aria-label="כתובת">` : ""}
+      ${r.off ? `<small class="ed-small">האירוע מוסתר, ולכן לא מופיע בתפריט</small>` : ""}
+      ${r.kind === "events" ? `<small class="ed-small">אירוע חדש נכנס לכאן לבד</small>` : ""}</div>`;
+  };
   const ok = await modal({
     title: "🧭 תפריט ועמודים", wide: true,
-    body: `<div class="ed-menu-list"></div>
-      <div class="ed-row"><button type="button" data-mb="add">＋ פריט בתפריט</button><button type="button" data-mb="newpage" class="ed-primary">＋ עמוד חדש</button></div>
-      <p class="ed-small">↳ הופך פריט לתת-פריט שנפתח מתחת לפריט שמעליו. השינויים בתפריט מופיעים בכל העמודים.</p>`,
+    body: `<p class="ed-small">▲ ▼ משנים את הסדר. ברשימה "עמוד עצמאי / תת-עמוד של…" בוחרים איפה העמוד יושב: אפשר להוציא תת-עמוד להיות עצמאי, או להעביר אותו מתחת לעמוד אחר.</p>
+      <div class="ed-menu-list"></div>
+      <div class="ed-row"><button type="button" data-mb="add">＋ פריט בתפריט</button><button type="button" data-mb="newpage" class="ed-primary">＋ עמוד חדש</button></div>`,
     buttons: [{ label: "ביטול", value: false }, { label: "שמירה", value: true, primary: true }],
     onOpen: m => {
       const list = m.querySelector(".ed-menu-list");
-      const draw = () => { list.innerHTML = rows.map(rowHTML).join(""); };
-      draw();
-      m.addEventListener("input", e => { const r = rows[+e.target.closest("[data-i]")?.dataset.i]; if (r && e.target.dataset.m === "label") r.label = e.target.value; });
-      m.addEventListener("change", async e => {
-        const row = e.target.closest("[data-i]");
-        if (!row || e.target.dataset.m !== "href") return;
-        const r = rows[+row.dataset.i];
-        if (e.target.value === "__url") {
-          const u = prompt("כתובת הקישור (https://…)", r.href && !r.href.endsWith(".html") ? r.href : "https://");
-          if (u) r.href = fixUrl(u);
-          draw();
-        } else {
-          r.href = e.target.value;
-          if (!r.label) { r.label = (links.find(([h]) => h === r.href)?.[1] || "").replace(/^(עמוד|אירוע): /, ""); draw(); }
+      const draw = mark => {
+        const y = list.scrollTop;
+        list.innerHTML = tree.map((r, i) => rowHTML(r, String(i), true) + r.sub.map((x, j) => rowHTML(x, `${i}.${j}`, false)).join("")).join("");
+        list.scrollTop = y;
+        if (mark) { // show where the entry went
+          const i = tree.indexOf(mark), k = i >= 0 ? String(i) : tree.map((r, n) => (r.sub.includes(mark) ? `${n}.${r.sub.indexOf(mark)}` : "")).find(Boolean);
+          const el = list.querySelector(`[data-path="${k}"]`);
+          el?.classList.add("moved");
+          el?.scrollIntoView({ block: "nearest" });
         }
+      };
+      draw();
+      m.addEventListener("input", e => {
+        const row = e.target.closest("[data-path]");
+        if (!row) return;
+        const { r } = at(row.dataset.path);
+        if (e.target.dataset.m === "label") r.label = e.target.value;
+        if (e.target.dataset.m === "url") r.href = fixUrl(e.target.value) || "#";
+      });
+      m.addEventListener("change", e => {
+        const row = e.target.closest("[data-path]"), what = e.target.dataset.m;
+        if (!row || !["href", "under"].includes(what)) return;
+        const { list: from, i, r, top, p } = at(row.dataset.path);
+        if (what === "href") {
+          r.ext = e.target.value === "__url";
+          r.href = r.ext ? "#" : e.target.value || "#";
+          if (!r.label && r.href !== "#") r.label = pageName(r.href);
+          return draw(r);
+        }
+        const target = e.target.value === "" ? null : tree[+e.target.value], parent = tree[p];
+        if (!target && top) return;
+        from.splice(i, 1);
+        if (target) { target.sub.push(r, ...(r.sub || [])); r.sub = []; } // its own sub-pages come along
+        else { r.sub = []; tree.splice(tree.indexOf(parent) + 1, 0, r); }
+        draw(r);
       });
       m.addEventListener("click", async e => {
         const b = e.target.closest("[data-mb]");
         if (!b) return;
-        const i = +b.closest("[data-i]")?.dataset.i, r = rows[i], act = b.dataset.mb;
-        if (act === "add") rows.push({ label: "", href: "", sub: false });
-        if (act === "sub" && i > 0) r.sub = !r.sub;
-        if (act === "up" && i > 0) [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]];
-        if (act === "down" && i < rows.length - 1) [rows[i + 1], rows[i]] = [rows[i], rows[i + 1]];
-        if (act === "hide") r.hide = !r.hide;
-        if (act === "del") rows.splice(i, 1);
+        const act = b.dataset.mb;
+        if (act === "add") { const r = { label: "", href: "#", sub: [] }; tree.push(r); return draw(r); }
         if (act === "newpage") {
           const pg = await newPage();
-          if (pg) rows.push({ label: A.plain(pg.title), href: `page.html?p=${pg.id}`, sub: false });
+          if (pg) { const r = { label: A.plain(pg.title), href: `page.html?p=${pg.id}`, sub: [] }; tree.push(r); draw(r); }
+          return;
         }
-        if (rows[0]) rows[0].sub = false;
-        draw();
+        const { list: l, i, r, top, p } = at(b.closest("[data-path]").dataset.path);
+        if (act === "hide") r.hide = !r.hide;
+        if (act === "del") { l.splice(i, 1); if (top) tree.splice(i, 0, ...r.sub.map(x => ({ ...x, sub: [] }))); } // its sub-pages stay in the menu
+        if (act === "up" || act === "down") {
+          const j = i + (act === "up" ? -1 : 1);
+          if (l[j]) [l[i], l[j]] = [l[j], l[i]];
+          else if (!top && tree[p + (act === "up" ? -1 : 1)]) { // past the edge: on to the neighbouring entry
+            l.splice(i, 1);
+            if (act === "up") tree[p - 1].sub.push(r); else tree[p + 1].sub.unshift(r);
+          }
+        }
+        draw(act === "del" ? null : r);
       });
     },
   });
-  if (!ok) { if (before === "null") delete site.menu; else site.menu = JSON.parse(before); return; }
-  const menu = [];
-  for (const r of rows) {
-    if (!r.label.trim() && !r.href) continue;
-    const item = { label: r.label.trim() || "ללא שם", href: r.href || "#", ...(r.hide ? { hide: true } : {}), ...(r.kind ? { kind: r.kind } : {}) };
-    if (r.sub && menu.length) (menu[menu.length - 1].sub ||= []).push(item); else menu.push(item);
-  }
+  if (!ok) return;
+  const menu = clean();
+  if (JSON.stringify(menu) === before) return;
   site.menu = menu;
-  if (JSON.stringify(menu) !== before) { touch("site"); rerender(); toast("התפריט עודכן"); }
+  touch("site");
+  rerender();
+  toast("התפריט עודכן");
 }
 async function newPage() {
   const title = await modal({

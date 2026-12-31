@@ -233,7 +233,7 @@ function extras(cid) {
 
 const UNIT_PROPS = ["--ux", "--uy", "--uw", "--uh", "--uz", "--fx", "--fy", "transform", "transform-origin", "clip-path",
   "background-color", "border-radius", "border", "box-shadow", "opacity", "padding", "box-sizing", "--uo", "--ms", "rotate", "filter",
-  "mask-image", "mask-size", "mask-position", "mask-repeat", "--ic", "-webkit-mask-image", "-webkit-mask-size", "-webkit-mask-position", "-webkit-mask-repeat"];
+  "aspect-ratio", "height", "min-height", "max-height", "object-fit", "mask-image", "mask-size", "mask-position", "mask-repeat", "--ic", "-webkit-mask-image", "-webkit-mask-size", "-webkit-mask-position", "-webkit-mask-repeat"];
 const SHADOWS = { 1: "0 4px 14px rgba(0,0,0,.28)", 2: "0 12px 34px rgba(0,0,0,.5)" };
 const SHAPES = (A.SHAPES = ["rect", "circle", "triangle", "diamond", "star", "line"]);
 // Picture masks: the picture is shown inside a shape.
@@ -352,33 +352,47 @@ A.applyLayout = function applyLayout(root = document) {
 const cardOf = (A.cardOf = fz => (fz?.parentElement?.classList.contains("past-item") ? fz.parentElement : null));
 // x, y, w, h of an element, kept inside its card
 const fitInCard = (A.fitInCard = (fz, it, sized) => {
-  const c = lay()[fz.dataset.free] || {}, W = +c.W, H = +c.H || 300;
+  const c = lay()[fz.dataset.free] || {}, W = +c.W, H = Math.max(+c.H || 300, +fz.style.getPropertyValue("--Ht") || 0);
   let x = +it.x || 0, y = +it.y || 0, w = +it.w, h = it.h != null ? +it.h : null;
   w = Math.min(w, W);
   x = clamp(x, 0, Math.max(0, W - w));
   if (sized && h != null) { h = Math.min(h, H); y = clamp(y, 0, Math.max(0, H - h)); } else y = Math.max(0, y);
   return { x, y, w, h };
 });
+// position and size of an element in a designed area
+function placeUnit(u, it) {
+  const fz = u.closest(".fz");
+  const g = cardOf(fz) ? fitInCard(fz, it, it.h != null && !/^(H\d|P)$/.test(u.tagName) && !u.matches(".prose, .x-text")) : { x: +it.x || 0, y: +it.y || 0, w: +it.w, h: it.h };
+  u.style.setProperty("--ux", Math.round(g.x));
+  u.style.setProperty("--uy", Math.round(g.y));
+  u.style.setProperty("--uw", Math.round(g.w));
+  if (g.h != null) u.style.setProperty("--uh", Math.round(+g.h));
+}
 const goodLink = h => typeof h === "string" && /^(https?:|mailto:|tel:|#|[\w-]+\.html([?#].*)?$)/i.test(h.trim());
 A.applyUnit = function applyUnit(u, it, on) {
   for (const p of UNIT_PROPS) u.style.removeProperty(p);
   // a link on the whole element (a poster that leads to the sign-up page)
-  if (goodLink(it.href)) {
+  if (goodLink(it.href) && !A.edit && /^(H\d|P)$/.test(u.tagName) && !u.querySelector("a:not(.u-link)")) {
+    if (!u.querySelector(".u-link")) {
+      const a = document.createElement("a");
+      a.className = "u-link";
+      a.href = it.href.trim();
+      if (/^https?:/i.test(a.getAttribute("href"))) { a.target = "_blank"; a.rel = "noopener"; }
+      a.append(...u.childNodes);
+      u.append(a);
+    }
+  } else if (goodLink(it.href)) {
     u.dataset.href = it.href.trim();
     if (!A.edit) { u.setAttribute("role", "link"); u.tabIndex = 0; }
   } else if (u.dataset.href) { delete u.dataset.href; u.removeAttribute("role"); u.removeAttribute("tabindex"); }
-  if (on && it.w != null) {
-    const fz = u.closest(".fz");
-    const g = cardOf(fz) ? fitInCard(fz, it, it.h != null && !u.matches("[data-t=text],[data-t=html]")) : { x: +it.x || 0, y: +it.y || 0, w: +it.w, h: it.h };
-    u.style.setProperty("--ux", Math.round(g.x));
-    u.style.setProperty("--uy", Math.round(g.y));
-    u.style.setProperty("--uw", Math.round(g.w));
-    if (g.h != null) u.style.setProperty("--uh", Math.round(+g.h));
-  }
+  if (on && it.w != null) placeUnit(u, it);
   if (on && it.z != null && it.z !== "" && !isNaN(+it.z)) u.style.setProperty("--uz", +it.z);
   if (u.tagName === "IMG") {
-    const fx = clamp(it.fx ?? 50, 0, 100), fy = clamp(it.fy ?? 50, 0, 100), z = clamp(+it.zoom || 1, 1, 4);
+    const fx = clamp(it.fx ?? 50, 0, 100), fy = clamp(it.fy ?? 50, 0, 100), z = clamp(+it.zoom || 1, 1, 12);
     if (it.fx != null || it.fy != null) { u.style.setProperty("--fx", `${fx}%`); u.style.setProperty("--fy", `${fy}%`); }
+    if (it.crop && isPhone() && +it.w && +it.h) {
+      for (const [k, v] of [["aspect-ratio", `${+it.w} / ${+it.h}`], ["height", "auto"], ["min-height", "0"], ["max-height", "none"], ["object-fit", "cover"]]) u.style.setProperty(k, v);
+    }
     if (z > 1.001) { // zoom in around the focal point, clipped back to the frame
       const k = 1 - 1 / z, r = n => Math.round(n * 100) / 100;
       u.style.transform = `scale(${z})`;
@@ -396,7 +410,7 @@ A.applyUnit = function applyUnit(u, it, on) {
     const fs = filterStr(it.flt);
     if (fs) u.style.filter = fs;
     if (MASK_SVG[it.mask]) { // a picture inside a shape (follows the crop)
-      const z = clamp(+it.zoom || 1, 1, 4), fx = clamp(it.fx ?? 50, 0, 100), fy = clamp(it.fy ?? 50, 0, 100);
+      const z = clamp(+it.zoom || 1, 1, 12), fx = clamp(it.fx ?? 50, 0, 100), fy = clamp(it.fy ?? 50, 0, 100);
       for (const pre of ["", "-webkit-"]) {
         u.style.setProperty(`${pre}mask-image`, maskUrl(it.mask));
         u.style.setProperty(`${pre}mask-size`, `${100 / z}% ${100 / z}%`);
@@ -462,9 +476,15 @@ A.fitFree = function fitFree(root = document) {
   root.querySelectorAll(".fz.on").forEach(fz => {
     const W = +fz.style.getPropertyValue("--W"), H = +fz.style.getPropertyValue("--H");
     let bottom = 0;
-    fz.firstElementChild.querySelectorAll("[data-u]").forEach(u => {
-      if (!u.hidden && u.closest(".fz") === fz) bottom = Math.max(bottom, u.offsetTop + u.offsetHeight);
-    });
+    const units = [...fz.firstElementChild.querySelectorAll("[data-u]")].filter(u => !u.hidden && u.closest(".fz") === fz);
+    const bottomOf = list => list.reduce((m, u) => Math.max(m, u.offsetTop + u.offsetHeight), 0);
+    if (cardOf(fz)) { // the text decides how tall a card gets; pictures may then use all of that height
+      const texts = units.filter(u => /^(H\d|P)$/.test(u.tagName) || u.matches(".prose, .x-text"));
+      fz.style.setProperty("--Ht", Math.ceil(bottomOf(texts)));
+      const items = lay()[fz.dataset.free]?.items || {};
+      for (const u of units) if (!texts.includes(u) && items[u.dataset.u]?.w != null) placeUnit(u, items[u.dataset.u]);
+    }
+    bottom = bottomOf(units);
     fz.style.setProperty("--Hc", Math.max(H, Math.ceil(bottom)));
     fz.style.setProperty("--fs", Math.min(1, fz.clientWidth / W) || 1);
   });
@@ -626,18 +646,35 @@ const DEFAULT_MENU = (A.DEFAULT_MENU = [
 
 const FB_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M24 12a12 12 0 1 0-13.9 11.9v-8.4H7.1V12h3V9.4c0-3 1.8-4.7 4.5-4.7 1.3 0 2.7.2 2.7.2v3h-1.5c-1.5 0-2 .9-2 1.9V12h3.4l-.5 3.5h-2.9v8.4A12 12 0 0 0 24 12z"/></svg>`;
 
+// The menu as it is shown. Events are listed one by one, so each can be placed anywhere in the menu;
+// an event that has no place yet goes under the "events" entry by itself. all: also what visitors don't see (for the editor).
+const eventHref = (A.eventHref = e => `event.html?e=${encodeURIComponent(e.slug)}`);
+A.menuItems = function menuItems(site, events, all = false) {
+  const evs = arr(events?.events), byHref = new Map(evs.map(e => [eventHref(e), e]));
+  const src = (Array.isArray(site.menu) && site.menu.length ? site.menu : DEFAULT_MENU).filter(Boolean);
+  const used = new Set(src.flatMap(m => [m.href, ...arr(m.sub).map(x => x?.href)]));
+  const one = m => {
+    const ev = byHref.get(m?.href), isEvent = /^event\.html\?e=/.test(m?.href || "");
+    if (!m || (isEvent && !ev) || (ev && ev.show === false && !all)) return null; // a deleted or hidden event
+    return { label: m.label || (ev ? plain(ev.title) : ""), href: m.href || "#", hide: !!m.hide, kind: m.kind, event: !!ev, off: ev?.show === false };
+  };
+  const items = src.map(m => { const it = one(m); return it && { ...it, sub: arr(m.sub).map(one).filter(Boolean) }; }).filter(Boolean);
+  const home = items.find(m => m.kind === "events");
+  if (home) for (const ev of evs) {
+    if (!used.has(eventHref(ev)) && (all || ev.show !== false)) home.sub.push({ label: plain(ev.title), href: eventHref(ev), hide: false, event: true, off: ev.show === false });
+  }
+  return items;
+};
+
 function renderHeader(site, events) {
-  const shown = events.events.filter(e => e.show !== false);
-  const sub = shown.map(e =>
-    `<li><a href="event.html?e=${encodeURIComponent(e.slug)}">${esc(plain(e.title))}</a></li>`).join("");
-  const current = new URLSearchParams(location.search).get("e");
-  const menu = Array.isArray(site.menu) && site.menu.length ? site.menu : DEFAULT_MENU;
-  const here = (location.pathname.split("/").pop() || "index.html") + (PAGE === "page" ? location.search : "");
-  const items = menu.filter(m => m && !m.hide).map(m => ({
-    href: m.href || "#", label: esc(plain(m.label || "")),
-    sub: m.kind === "events" ? sub : arr(m.sub).filter(s => s && !s.hide).map(s => `<li><a href="${esc(s.href || "#")}">${esc(plain(s.label || ""))}</a></li>`).join(""),
-    active: m.href === here || (m.kind === "events" && PAGE === "event") || arr(m.sub).some(s => s?.href === here),
-  }));
+  const q = new URLSearchParams(location.search);
+  const here = PAGE === "event" ? `event.html?e=${encodeURIComponent(q.get("e") || "")}`
+    : PAGE === "page" ? `page.html?p=${q.get("p") || ""}` : location.pathname.split("/").pop() || "index.html";
+  const items = A.menuItems(site, events).filter(m => !m.hide).map(m => {
+    const sub = m.sub.filter(x => !x.hide);
+    return { href: esc(m.href), label: esc(plain(m.label)), active: m.href === here || sub.some(x => x.href === here),
+      sub: sub.map(x => `<li><a href="${esc(x.href)}"${x.href === here ? ' aria-current="page"' : ""}>${esc(plain(x.label))}</a></li>`).join("") };
+  });
   const isActive = it => it.active;
   const header = document.getElementById("site-header");
   applySectionBg(header, "header");
@@ -653,10 +690,6 @@ function renderHeader(site, events) {
           ${it.sub ? `<ul class="sub">${it.sub}</ul>` : ""}
         </li>`).join("")}
     </ul></nav>`;
-  if (current) {
-    const a = document.querySelector(`.sub a[href="event.html?e=${CSS.escape(encodeURIComponent(current))}"]`);
-    if (a) a.setAttribute("aria-current", "page");
-  }
   const btn = header.querySelector(".menu-toggle");
   btn.addEventListener("click", () => {
     const open = document.body.classList.toggle("nav-open");

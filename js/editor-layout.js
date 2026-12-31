@@ -81,8 +81,20 @@ function turnedBox(r, deg) {
 
 /* ---------- turning an area into a free canvas ---------- */
 
+function fillMissing(fz) {
+  const a = areaOf(fz.dataset.free);
+  a.items ||= {};
+  for (const u of fz.querySelectorAll("[data-u]")) {
+    if (u.closest(".fz") !== fz || u.hidden) continue;
+    const it = (a.items[u.dataset.u] ||= {});
+    if (it.w != null) continue;
+    it.x = round(u.offsetLeft); it.y = round(u.offsetTop); it.w = round(Math.min(u.offsetWidth, +a.W || u.offsetWidth));
+    if (sized(u)) it.h = round(u.offsetHeight);
+    keepInCard(fz, u, it);
+  }
+}
 function makeFree(fz) {
-  if (fz.classList.contains("on")) return true;
+  if (fz.classList.contains("on")) { fillMissing(fz); return true; }
   if (!desk()) { C.toast("הזזה ושינוי גודל חופשיים עובדים במסך של מחשב. בטלפון האלמנטים מסודרים אחד מתחת לשני."); return false; }
   const cid = stableCid(fz);
   const host = fz.parentElement, cs = getComputedStyle(host);
@@ -224,6 +236,7 @@ function draw() {
   box.classList.toggle("desk", desk());
   box.classList.toggle("crop", mode === "crop");
   box.classList.toggle("locked", locked(sel));
+  drawGhost(r);
   const key = [free, img, isShape(sel), mode, desk(), sel.dataset.u, group.size, alignOpen, !!peekItem(sel).href, clipKind(), document.activeElement === sel, locked(sel), peekItem(sel).g].join("|");
   if (bar.dataset.key !== key) { bar.dataset.key = key; bar.innerHTML = barHTML(free, img); }
   if (!desk()) { bar.style.left = bar.style.top = ""; return; } // phones: the toolbar sits at the bottom of the screen
@@ -254,8 +267,9 @@ function listInfo(u) {
 function barHTML(free, img) {
   if (mode === "crop") {
     const it = peekItem(sel);
-    return `<span class="ed-sel-hint">גררו את התמונה כדי לבחור מה יופיע</span>
-      <label>זום <input type="range" data-crop="zoom" min="1" max="3" step="0.05" value="${it.zoom || 1}"></label>
+    return `<span class="ed-sel-hint">${desk() ? "גררו צד או פינה כדי לחתוך, או את התמונה כדי לבחור מה יופיע" : "גררו את התמונה כדי לבחור מה יופיע"}</span>
+      ${desk() ? `<label>צורה <select data-crop="ratio"><option value="">חופשי</option><option value="full">כל התמונה</option><option value="1.7778">לרוחב 16:9</option><option value="1.3333">לרוחב 4:3</option><option value="1">ריבוע</option><option value="0.75">לאורך 3:4</option><option value="0.5625">לאורך 9:16</option></select></label>` : ""}
+      <label>זום <input type="range" data-crop="zoom" min="1" max="${Math.max(3, Math.ceil(+it.zoom || 1))}" step="0.05" value="${it.zoom || 1}"></label>
       <button type="button" data-b="crop-reset">איפוס</button>
       <button type="button" data-b="crop-done" class="ed-primary">סיום</button>`;
   }
@@ -371,13 +385,19 @@ async function onBarClick(e) {
   if (a === "replace") return replaceImage(u);
   if (a === "crop") { mode = "crop"; draw(); return; }
   if (a === "crop-done") { endCrop(); draw(); return; }
-  if (a === "crop-reset") { const it = itemOf(u); delete it.fx; delete it.fy; delete it.zoom; A.applyUnit(u, it, isFree(u)); save(); draw(); return; }
+  if (a === "crop-reset") {
+    if (peekItem(u).crop && isFree(u)) return cropRatio(u, "full");
+    const it = itemOf(u); delete it.fx; delete it.fy; delete it.zoom; delete it.crop; A.applyUnit(u, it, isFree(u)); save(); draw(); return;
+  }
   if (a === "front" || a === "back") return restack(u, a === "front");
   if (a === "prev" || a === "next") return moveInList(u, a === "prev" ? -1 : 1);
   if (a === "delete") return remove(u);
 }
 
-function onBarChange(e) { if (e.target.dataset.size === "lay") { onBarInput(e); bar.dataset.key = ""; draw(); } }
+function onBarChange(e) {
+  if (e.target.dataset.crop === "ratio" && sel && e.target.value) return cropRatio(sel, e.target.value);
+  if (e.target.dataset.size === "lay") { onBarInput(e); bar.dataset.key = ""; draw(); }
+}
 function onBarInput(e) {
   if (e.type === "input" && e.target.tagName === "SELECT") return;
   const u = sel;
@@ -572,7 +592,7 @@ document.addEventListener("pointerdown", e => {
   const card = hd.parentElement, fz = card.querySelector(".fz");
   if (!makeFree(fz)) return;
   const a = areaOf(stableCid(fz));
-  const sx = e.clientX, sy = e.clientY, w0 = card.offsetWidth, h0 = +a.H || fz.offsetHeight, s = scaleOf(fz);
+  const sx = e.clientX, sy = e.clientY, w0 = card.offsetWidth, h0 = +fz.style.getPropertyValue("--Hc") || +a.H || fz.offsetHeight, s = scaleOf(fz);
   const side = hd.dataset.cd;
   // when the width changes, the elements inside keep their places relative to the card
   const W0 = +a.W || w0;
@@ -628,6 +648,7 @@ function onBoxDown(e) {
   if (e.button !== 0) return;
   const hd = e.target.closest("[data-hd]");
   if (hd?.dataset.hd === "rot") { e.preventDefault(); return turn(e, sel); }
+  if (hd && mode === "crop") { e.preventDefault(); e.stopPropagation(); return cropEdge(e, sel, hd.dataset.hd); }
   if (hd) { e.preventDefault(); return drag(e, sel, hd.dataset.hd); }
   if (e.target.closest("[data-b=move]")) { e.preventDefault(); return drag(e, sel, "move"); }
   if (mode === "crop" && !e.target.closest(".ed-sel-bar")) { e.preventDefault(); return cropDrag(e, sel); }
@@ -745,7 +766,105 @@ function showGuides(fz, list) {
     inner.insertAdjacentHTML("beforeend", `<div class="ed-guide ${g.v ? "v" : "h"}" style="${g.v ? "left" : "top"}:${g.at}px"></div>`);
 }
 
-function endCrop() { mode = null; }
+function endCrop() { mode = null; box.querySelector(".ed-ghost")?.remove(); }
+
+// Where the whole picture lies, seen from its frame (w × h): offset and size, in the frame's units.
+function pictureIn(u, it, w, h) {
+  const nw = u.naturalWidth || w, nh = u.naturalHeight || h, z = Math.max(1, +it.zoom || 1);
+  const c = Math.max(w / nw, h / nh) * z, W = nw * c, H = nh * c;
+  return { x: (it.fx ?? 50) / 100 * (w - W), y: (it.fy ?? 50) / 100 * (h - H), w: W, h: H, nw, nh };
+}
+// While cropping, the parts that are cut off show faintly around the frame.
+function drawGhost(r) {
+  let g = box.querySelector(".ed-ghost");
+  if (mode !== "crop" || sel.tagName !== "IMG") { g?.remove(); return; }
+  if (!g) { g = document.createElement("img"); g.className = "ed-ghost"; g.alt = ""; g.draggable = false; box.prepend(g); }
+  if (g.src !== sel.src) g.src = sel.src;
+  const p = pictureIn(sel, peekItem(sel), r.width, r.height);
+  Object.assign(g.style, { left: `${p.x}px`, top: `${p.y}px`, width: `${p.w}px`, height: `${p.h}px` });
+}
+// A new frame over the same picture: the picture itself doesn't move or change size.
+// pic: the whole picture, f: the frame – both in the canvas' units.
+function setFrame(it, pic, f) {
+  const c = Math.max(f.w / pic.nw, f.h / pic.nh), z = Math.max(1, pic.w / (pic.nw * c));
+  const pct = (off, room) => (Math.abs(room) < 0.5 ? 50 : Math.min(100, Math.max(0, Math.round(off / room * 1000) / 10)));
+  it.fx = pct(pic.x - f.x, f.w - pic.w);
+  it.fy = pct(pic.y - f.y, f.h - pic.h);
+  if (z > 1.002) it.zoom = Math.round(z * 1000) / 1000; else delete it.zoom;
+  it.x = round(f.x); it.y = round(f.y); it.w = round(f.w); it.h = round(f.h);
+  it.crop = 1;
+}
+// how far a frame may reach: the picture, and the card it is in
+function frameLimits(fz, it, pic) {
+  const l = { x0: pic.x, y0: pic.y, x1: pic.x + pic.w, y1: pic.y + pic.h };
+  if (A.cardOf(fz) && !+it.rot) {
+    const Hc = +fz.style.getPropertyValue("--Hc") || areaOf(fz.dataset.free).H;
+    l.x0 = Math.max(l.x0, 0); l.y0 = Math.max(l.y0, 0);
+    l.x1 = Math.min(l.x1, +areaOf(fz.dataset.free).W); l.y1 = Math.min(l.y1, Hc);
+  }
+  return l;
+}
+// crop by a side or a corner of the frame
+function cropEdge(e, u, kind) {
+  if (locked(u)) return C.toast("🔒 האלמנט נעול");
+  const fz = fzOf(u);
+  if (!makeFree(fz)) return;
+  const it = itemOf(u), s = scaleOf(fz), sx = e.clientX, sy = e.clientY;
+  const b = { x: u.offsetLeft, y: u.offsetTop, w: u.offsetWidth, h: u.offsetHeight };
+  const q = pictureIn(u, it, b.w, b.h), pic = { ...q, x: b.x + q.x, y: b.y + q.y };
+  const l = frameLimits(fz, it, pic), min = 24;
+  const a = (+it.rot || 0) * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
+  const move = ev => {
+    const mx = (ev.clientX - sx) / s, my = (ev.clientY - sy) / s;
+    const dx = mx * cos + my * sin, dy = -mx * sin + my * cos; // along the (maybe turned) sides
+    let x0 = b.x, y0 = b.y, x1 = b.x + b.w, y1 = b.y + b.h;
+    if (kind.includes("w")) x0 = Math.min(x1 - min, Math.max(l.x0, x0 + dx));
+    if (kind.includes("e")) x1 = Math.max(x0 + min, Math.min(l.x1, x1 + dx));
+    if (kind.includes("n")) y0 = Math.min(y1 - min, Math.max(l.y0, y0 + dy));
+    if (kind.includes("s")) y1 = Math.max(y0 + min, Math.min(l.y1, y1 + dy));
+    const f = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    setFrame(it, pic, f);
+    if (a) { // turned: the frame turns around its own middle, so move the middle to where it is seen
+      const ox = f.x + f.w / 2 - (b.x + b.w / 2), oy = f.y + f.h / 2 - (b.y + b.h / 2);
+      it.x = round(b.x + b.w / 2 + ox * cos - oy * sin - f.w / 2);
+      it.y = round(b.y + b.h / 2 + ox * sin + oy * cos - f.h / 2);
+    }
+    A.applyUnit(u, it, true);
+    A.fitFree(fz.parentElement);
+    draw();
+  };
+  const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); save(); bar.dataset.key = ""; draw(); };
+  addEventListener("pointermove", move);
+  addEventListener("pointerup", up);
+}
+// crop to a shape: "full" (all of the picture) or width / height
+function cropRatio(u, v) {
+  if (locked(u)) return C.toast("🔒 האלמנט נעול");
+  const fz = fzOf(u);
+  if (!makeFree(fz)) return;
+  const it = itemOf(u), b = { x: u.offsetLeft, y: u.offsetTop, w: u.offsetWidth, h: u.offsetHeight };
+  const q = pictureIn(u, it, b.w, b.h);
+  let pic = { ...q, x: b.x + q.x, y: b.y + q.y };
+  const card = A.cardOf(fz), W = +areaOf(fz.dataset.free).W, Hc = +fz.style.getPropertyValue("--Hc") || areaOf(fz.dataset.free).H;
+  if (v === "full") {
+    const k = card ? Math.min(1, W / pic.w, Hc / pic.h) : 1; // all of it has to fit in its card
+    const w = pic.w * k, h = pic.h * k;
+    let x = b.x + b.w / 2 - w / 2, y = b.y;
+    if (card) { x = Math.min(Math.max(0, x), W - w); y = Math.min(Math.max(0, y), Hc - h); }
+    Object.assign(it, { x: round(x), y: round(y), w: round(w), h: round(h) });
+    delete it.fx; delete it.fy; delete it.zoom; delete it.crop;
+  } else {
+    const l = frameLimits(fz, it, pic), R = +v, mw = l.x1 - l.x0, mh = l.y1 - l.y0;
+    const w = Math.min(mw, mh * R), h = w / R; // the largest cut of this shape, around the middle of the present one
+    const x = Math.min(Math.max(l.x0, b.x + b.w / 2 - w / 2), l.x1 - w), y = Math.min(Math.max(l.y0, b.y + b.h / 2 - h / 2), l.y1 - h);
+    setFrame(it, pic, { x, y, w, h });
+  }
+  A.applyUnit(u, it, true);
+  A.fitFree(fz.parentElement);
+  save();
+  bar.dataset.key = "";
+  draw();
+}
 function cropDrag(e, u) {
   const it = itemOf(u);
   stableCid(fzOf(u));
@@ -756,8 +875,8 @@ function cropDrag(e, u) {
   // how far the picture can travel inside the frame, in screen pixels
   const spanX = Math.max(nw * cover * z - r.width, r.width * 0.25), spanY = Math.max(nh * cover * z - r.height, r.height * 0.25);
   const move = ev => {
-    it.fx = Math.round(Math.min(100, Math.max(0, fx0 - (ev.clientX - sx) / spanX * 100)));
-    it.fy = Math.round(Math.min(100, Math.max(0, fy0 - (ev.clientY - sy) / spanY * 100)));
+    it.fx = Math.round(Math.min(100, Math.max(0, fx0 - (ev.clientX - sx) / spanX * 100)) * 10) / 10;
+    it.fy = Math.round(Math.min(100, Math.max(0, fy0 - (ev.clientY - sy) / spanY * 100)) * 10) / 10;
     A.applyUnit(u, it, isFree(u));
     draw();
   };
@@ -773,7 +892,7 @@ function onWheel(e) {
   if (mode !== "crop" || !sel) return;
   e.preventDefault();
   const it = itemOf(sel);
-  it.zoom = Math.round(Math.min(3, Math.max(1, (+it.zoom || 1) - Math.sign(e.deltaY) * 0.1)) * 100) / 100;
+  it.zoom = Math.round(Math.min(Math.max(3, +it.zoom || 1), Math.max(1, (+it.zoom || 1) - Math.sign(e.deltaY) * 0.1)) * 100) / 100;
   A.applyUnit(sel, it, isFree(sel));
   const r = box.querySelector("[data-crop=zoom]");
   if (r) r.value = it.zoom;
@@ -1133,6 +1252,12 @@ async function addElement(fz, type) {
     const w = round(Math.min(380, a.W * 0.6));
     a.extra[id] = { type: "img", src: p };
     a.items[`x-${id}`] = { x: round((a.W - w) / 2), y, w, h: round(w * ih / iw) };
+    if (A.cardOf(fz)) {
+      const Hc = +fz.style.getPropertyValue("--Hc") || a.H, us = [...fz.querySelectorAll("[data-u]")].filter(o => o.closest(".fz") === fz && !o.hidden);
+      const end = Math.max(0, ...us.map(o => o.offsetLeft + o.offsetWidth)), start = us.length ? Math.min(...us.map(o => o.offsetLeft)) : 0;
+      if (a.W - end > 200) a.items[`x-${id}`] = { x: round(end + 20), y: 0, w: round(a.W - end - 20), h: round(Hc) };
+      else if (start > 200) a.items[`x-${id}`] = { x: 0, y: 0, w: round(start - 20), h: round(Hc) };
+    }
   } else {
     const w = type === "button" ? 280 : round(Math.min(440, a.W * 0.7));
     a.extra[id] = { type: "html", html: type === "button" ? `<p><a class="button" href="https://">כפתור חדש</a></p>` : "<p>טקסט חדש – לחצו כדי לכתוב</p>" };
@@ -1252,19 +1377,15 @@ async function editCarousel(u) {
 async function editLink(u) {
   const key = { ...selKey };
   const it0 = peekItem(u);
-  const pages = [["index.html", "עמוד ראשי"], ["events.html", "האירועים שלנו"], ["past-events.html", "אירועי עבר"], ["what-is-larp.html", "מה זה משחק תפקידים חי"],
-    ...(A.files.events?.events || []).map(e => [`event.html?e=${encodeURIComponent(e.slug)}`, `אירוע: ${e.title}`])];
   const v = await C.modal({
     title: "🔗 קישור על האלמנט",
     body: `<div class="ed-form">
-      <label>לאן לוחצים מגיעים <input data-n="url" dir="ltr" placeholder="https://…  או כתובת מייל" value="${escH(it0.href || "")}"></label>
-      <label>או עמוד באתר <select data-n="page"><option value="">בחירה…</option>${pages.map(([h, l]) =>
-        `<option value="${escH(h)}"${h === it0.href ? " selected" : ""}>${escH(l)}</option>`).join("")}</select></label>
+      ${C.linkPicker(it0.href || "", "לאן לוחצים מגיעים")}
     </div>
     <p class="ed-small">קישור לאתר אחר נפתח בלשונית חדשה. במצב עריכה הלחיצה לא מובילה לשום מקום, כדי שאפשר יהיה לערוך.</p>`,
     buttons: [{ label: "ביטול", value: null }, ...(it0.href ? [{ label: "הסרת הקישור", value: { remove: true }, danger: true }] : []),
       { label: "שמירה", primary: true, value: m => ({ url: m.querySelector("[data-n=url]").value.trim() }) }],
-    onOpen: m => m.querySelector("[data-n=page]").addEventListener("change", e => { if (e.target.value) m.querySelector("[data-n=url]").value = e.target.value; }),
+    onOpen: m => C.bindLinkPicker(m),
   });
   if (!v) return;
   const n = document.querySelector(`[data-free="${key.cid}"] [data-u="${key.label}"]`);
