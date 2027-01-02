@@ -3,6 +3,7 @@
    השינויים נשמרים בדפדפן עד ללחיצה על "פרסום", ואז נשלחים ל-GitHub ב-commit אחד. */
 
 import * as LY from "./editor-layout.js";
+import * as TX from "./editor-text.js";
 
 let A; // window.ASPAMIA from site.js
 
@@ -583,11 +584,10 @@ function shortText(el) {
   const kids = [...tpl.content.childNodes];
   for (const k of kids) {
     if (k.nodeType !== 1 || !/^(DIV|P|H\d)$/.test(k.tagName)) continue;
-    const ta = k.style.textAlign || k.getAttribute("align") || "";
-    if (/^(right|center|left|justify)$/.test(ta)) {
+    const look = partStyle(k).join(";");
+    if (look) {
       const sp = document.createElement("span");
-      sp.style.display = "block";
-      sp.style.textAlign = ta;
+      sp.setAttribute("style", `display:block;${look}`);
       sp.append(...k.childNodes);
       k.replaceWith(sp);
     } else {
@@ -595,7 +595,12 @@ function shortText(el) {
       k.replaceWith(...k.childNodes, ...(k.nextSibling ? [br] : []));
     }
   }
-  const html = cleanHTML(tpl.innerHTML).replace(/<br>(<span style="display:block)/g, "$1").replace(/(display:block[^"]*">(?:(?!<\/span>).)*<\/span>)<br>/g, "$1");
+  // a line that is its own block needs no <br> around it
+  for (const k of [...tpl.content.children]) {
+    if (k.tagName !== "SPAN" || k.style.display !== "block") continue;
+    for (const n of [k.previousSibling, k.nextSibling]) if (n?.nodeName === "BR") n.remove();
+  }
+  const html = cleanHTML(tpl.innerHTML);
   if (!/<(?!br\s*\/?>)[a-z]/i.test(html)) return plainText(el);
   return html.replace(/^(<br>)+|(<br>)+$/g, "");
 }
@@ -904,6 +909,7 @@ function buildToolbar() {
   const fonts = fontOptions();
   tb = h(`<div id="ed-tb" dir="rtl" hidden>
     <div class="ed-tb-row">
+      <span class="ed-scope" title="על מה האפשרויות משפיעות: סמנו חלק מהטקסט כדי לשנות רק אותו">כל הטקסט</span>
       <span class="ed-grp"><button type="button" data-c="smaller" title="הקטנת הטקסט">A−</button><span class="ed-size">100%</span><button type="button" data-c="bigger" title="הגדלת הטקסט">A+</button></span>
       <select data-c="font" title="פונט"><option value="">פונט רגיל</option>${fonts}</select>
       <span class="ed-grp ed-cwrap"><button type="button" data-c="colorpop" class="ed-cbtn" title="צבע: מילים מסומנות – רק הן. בלי סימון – כל הטקסט"><i class="ed-cdot"></i>▾</button><button type="button" data-c="color-reset" title="צבע רגיל לכל הטקסט">↺</button>
@@ -962,22 +968,54 @@ function buildToolbar() {
     document.execCommand("foreColor", false, e.target.value);
     document.execCommand("styleWithCSS", false, false);
   });
+  // opening a list takes the focus from the text: remember what was marked
+  for (const ev of ["pointerdown", "focusin"]) tb.addEventListener(ev, e => { if (e.target.matches("select[data-c]")) saveRange(); });
   tb.addEventListener("click", onTbClick);
   const onIn = e => {
     if (!cur) return;
     const c = e.target.dataset.c;
     if (c === "font" && e.target.value === "__upload") {
-      e.target.value = curStyle(cur).font || "";
-      if (e.type === "change") { const el = cur; uploadFont().then(n => n && setStyle(el, { font: n })); }
+      updateTbState();
+      if (e.type === "change") { const el = cur; uploadFont().then(n => { if (n && el.isConnected) { cur = el; textOption("font", n); } }); }
       return;
     }
-    if (["lh", "ps", "ls", "tsh"].includes(c) && e.type === "change") setStyle(cur, { [c]: e.target.value });
-    if (c === "font") setStyle(cur, { font: e.target.value });
+    if (["lh", "ps", "ls", "tsh", "font"].includes(c) && e.type === "change") textOption(c, e.target.value);
     if (e.target.dataset.c === "color" && !wordColour) setStyle(cur, { color: e.target.value });
   };
   tb.addEventListener("input", onIn);
   tb.addEventListener("change", onIn);
 }
+
+// A text option: only for what is marked; with nothing marked, for the whole text.
+function textOption(key, value) {
+  const range = TX.marked(cur) || (document.activeElement !== cur && savedRange ? TX.marked(cur, savedRange) : null), box = curStyle(cur);
+  if (!range) return setStyle(cur, { [key]: value });
+  const list = document.activeElement?.closest?.("#ed-tb select");
+  if (key in TX.BLOCK) {
+    // "regular" inside a box that has its own setting has to be said out loud
+    TX.setParts(cur, range, TX.BLOCK[key], value === "" && has(box[key]) ? { lh: "1.7", ps: "1" }[key] : value);
+  } else if (TX.isAll(cur, range)) {
+    TX.clearWords(cur, TX.WORD[key]);
+    cur.dispatchEvent(new Event("input", { bubbles: true }));
+    setStyle(cur, { [key]: value });
+  } else {
+    if (key === "font" && value) A.loadFont(value);
+    TX.setWords(cur, range, TX.WORD[key], value === "" ? (has(box[key]) ? { ls: "0", tsh: "none" }[key] || "" : "") : key === "font" ? `"${value}"` : value);
+  }
+  // stay in the list: a key pressed now (Enter, arrows) must not land on the marked text and replace it
+  saveRange();
+  list?.focus({ preventScroll: true });
+  updateTbState();
+  placeToolbar();
+}
+function textSize(d) {
+  const range = TX.marked(cur), step = v => Math.round(clamp((+v || 1) + d, 0.5, 4) * 10) / 10;
+  if (!range || TX.isAll(cur, range)) return setStyle(cur, { s: step(curStyle(cur).s) });
+  TX.setWords(cur, range, TX.WORD.s, v => { const n = step(v); return n === 1 ? "" : String(n); });
+  updateTbState();
+  placeToolbar();
+}
+const has = v => v != null && v !== "";
 
 const styleKey = el => `${el.dataset.k}__style`;
 const curStyle = el => getPath(A.files[el.dataset.f], styleKey(el)) || {};
@@ -1015,56 +1053,27 @@ function hideToolbar() { if (tb) { tb.hidden = true; tb.querySelector(".ed-cpop"
 function updateTbState() {
   if (!cur) return;
   const s = curStyle(cur);
-  tb.querySelector(".ed-size").textContent = phoneText() ? `📱 ${Math.round(LY.phoneSize(cur) * 100)}%` : `${Math.round((+s.s || 1) * 100)}%`;
+  const range = TX.marked(cur) || (tb.contains(document.activeElement) && savedRange ? TX.marked(cur, savedRange) : null);
+  const scope = tb.querySelector(".ed-scope");
+  scope.textContent = range ? "רק המסומן" : "כל הטקסט";
+  scope.classList.toggle("on", !!range);
+  const ws = range ? TX.valueOf(cur, range, TX.WORD.s) : "";
+  tb.querySelector(".ed-size").textContent = phoneText() ? `📱 ${Math.round(LY.phoneSize(cur) * 100)}%` : ws === null ? "שונה" : `${Math.round((+s.s || 1) * (+ws || 1) * 100)}%`;
   tb.querySelector(".ed-size").title = phoneText() ? "גודל הטקסט בטלפונים בלבד" : "";
-  tb.querySelector("[data-c=font]").value = s.font || "";
   const cc = getComputedStyle(cur).color, transparent = /rgba\(.*,\s*0\)$/.test(cc);
   const now = /^#[0-9a-f]{6}$/i.test(s.color || "") ? s.color : transparent ? "" : toHex(cc);
   tb.querySelector(".ed-cdot").style.background = Array.isArray(s.grad) ? `linear-gradient(to left, ${s.grad.join(",")})` : now || "linear-gradient(90deg,#ff7a8a,#c86bff,#6f8bff)";
   tb.querySelector("[data-c=color]").value = vivid(now) ? now : "#2563eb";
   const al = caretAlign() || s.align;
   for (const a of ["right", "center", "left", "justify"]) tb.querySelector(`[data-c=align-${a}]`).classList.toggle("on", al === a);
-  for (const k of ["lh", "ps", "ls", "tsh"]) tb.querySelector(`[data-c=${k}]`).value = s[k] == null ? "" : String(s[k]);
+  for (const k of ["font", "lh", "ps", "ls", "tsh"]) {
+    const part = range ? TX.valueOf(cur, range, TX.WORD[k] || TX.BLOCK[k]) : "", sel = tb.querySelector(`[data-c=${k}]`);
+    const v = part === null ? null : part !== "" ? part.replace(/^"|"$/g, "") : s[k] == null ? "" : String(s[k]);
+    const regular = part && { lh: "1.7", ps: "1", ls: "0", tsh: "none" }[k] === v;
+    if (v === null) sel.selectedIndex = -1; // different values in what is marked
+    else sel.value = regular ? "" : v;
+  }
 }
-// Align the paragraphs (long text) or lines (title, short text) that the cursor / marked text touches.
-function alignParts(el, v, range) {
-  const long = el.dataset.t === "html";
-  if (long) {
-    const blocks = [...el.querySelectorAll("p, h2, h3, li")].filter(b => range.intersectsNode(b) && !b.querySelector("p, h2, h3, li"));
-    if (blocks.length) { blocks.forEach(b => (b.style.textAlign = v)); el.dispatchEvent(new Event("input", { bubbles: true })); return; }
-  }
-  // loose lines, separated by <br> (or already their own block)
-  const isBlock = n => n.nodeType === 1 && (/^(P|DIV|H2|H3|UL|OL)$/.test(n.tagName) || (n.tagName === "SPAN" && n.style.display === "block"));
-  const groups = [];
-  let g = [];
-  for (const n of [...el.childNodes]) {
-    if (n.nodeName === "BR") { groups.push({ nodes: g, br: n }); g = []; }
-    else if (isBlock(n)) { if (g.length) groups.push({ nodes: g }); groups.push({ block: n }); g = []; }
-    else g.push(n);
-  }
-  if (g.length) groups.push({ nodes: g });
-  let last = null;
-  for (const gr of groups) {
-    if (gr.block) { if (range.intersectsNode(gr.block)) { gr.block.style.textAlign = v; last = gr.block; } continue; }
-    if (!gr.nodes.length || !gr.nodes.some(n => range.intersectsNode(n))) continue;
-    const w = document.createElement(long ? "p" : "span");
-    if (!long) w.style.display = "block";
-    w.style.textAlign = v;
-    gr.nodes[0].before(w);
-    w.append(...gr.nodes);
-    gr.br?.remove();
-    last = w;
-  }
-  if (last) { // the cursor goes back to the end of that line
-    const r = document.createRange();
-    r.selectNodeContents(last);
-    r.collapse(false);
-    getSelection().removeAllRanges();
-    getSelection().addRange(r);
-  }
-  el.dispatchEvent(new Event("input", { bubbles: true }));
-}
-
 // alignment of the paragraph the cursor is in
 function caretAlign() {
   const sl = getSelection();
@@ -1099,28 +1108,20 @@ function onTbClick(e) {
   }
   if (e.target.closest("[data-c=gnone]") && cur) { applyGradient(null); tb.querySelector(".ed-cpop").hidden = true; updateTbState(); return; }
   const sw = e.target.closest("[data-sw]");
-  if (sw && cur) { // marked words in a long text, or else the whole text
-    const s = getSelection();
-    if (cur.dataset.t === "html" && !s.isCollapsed && cur.contains(s.anchorNode)) {
-      document.execCommand("styleWithCSS", false, true);
-      document.execCommand("foreColor", false, sw.dataset.sw);
-      document.execCommand("styleWithCSS", false, false);
-    } else setStyle(cur, { color: sw.dataset.sw });
-    return;
-  }
+  if (sw && cur) { applyColour(sw.dataset.sw); updateTbState(); return; }
   const b = e.target.closest("[data-c]");
   if (!b || !cur || b.matches("select,input")) return;
   const c = b.dataset.c;
   const s = curStyle(cur);
   if ((c === "bigger" || c === "smaller") && phoneText()) { LY.setPhoneSize(cur, c === "bigger" ? 0.1 : -0.1); updateTbState(); placeToolbar(); }
   else if (c === "bigger" || c === "smaller")
-    setStyle(cur, { s: Math.round(clamp((+s.s || 1) + (c === "bigger" ? 0.1 : -0.1), 0.5, 4) * 10) / 10 });
+    textSize(c === "bigger" ? 0.1 : -0.1);
   else if (c === "color-reset") setStyle(cur, { color: "" });
   else if (c.startsWith("align-")) {
     const v = c.slice(6), sl = getSelection();
-    if (document.activeElement === cur && sl.rangeCount && cur.contains(sl.anchorNode)) {
+    if ((document.activeElement === cur || TX.marked(cur)) && sl.rangeCount && cur.contains(sl.anchorNode)) {
       // only the paragraph(s) / line(s) of the cursor; for all of the text: Ctrl+A first
-      alignParts(cur, v, sl.getRangeAt(0));
+      TX.alignParts(cur, sl.getRangeAt(0), v);
       updateTbState();
     } else setStyle(cur, { align: s.align === v ? "" : v });
   }
@@ -1145,6 +1146,9 @@ function onTbClick(e) {
   } else if (c === "clear") {
     if (getSelection().isCollapsed) return toast("קודם סמנו את המילים");
     document.execCommand("removeFormat");
+    for (const prop of Object.values(TX.WORD)) { const r = TX.marked(cur); if (r) TX.setWords(cur, r, prop, ""); }
+    if (cur.querySelector('[style*="--g1"]') && TX.marked(cur)) applyGradient(null);
+    updateTbState();
   }
   else if (c === "link") openLinkForm();
   else if (c === "button") openButtonForm();
@@ -1288,6 +1292,14 @@ function openButtonForm(existing) {
 const KEEP = new Set(["P", "BR", "STRONG", "EM", "U", "S", "SPAN", "H2", "H3", "A", "UL", "OL", "LI"]);
 const RENAME = { B: "STRONG", I: "EM", DIV: "P", H1: "H2", H4: "H3", H5: "H3", H6: "H3", STRIKE: "S", DEL: "S", INS: "U", FONT: "SPAN" };
 // the only looks kept inside a long text (besides tags): colour and highlight of some words
+const textVars = (el, kind) => Object.entries(A.TEXT_VARS).filter(([k]) => k.startsWith(kind)).map(([k, ok]) => [k, el.style?.getPropertyValue(k).trim()])
+  .filter(([k, v]) => v && A.TEXT_VARS[k].test(v)).map(([k, v]) => `${k}:${v}`);
+const ALIGN = /^(right|center|left|justify)$/;
+// looks of a paragraph, or of a line in a short text
+const partStyle = el => {
+  const ta = el.style?.textAlign || el.getAttribute?.("align") || "";
+  return [...(ALIGN.test(ta) ? [`text-align:${ta}`] : []), ...textVars(el, "--b-")];
+};
 const spanStyle = el => {
   const out = [];
   const c = el.style?.color || (el.tagName === "FONT" ? el.getAttribute("color") : "");
@@ -1297,8 +1309,10 @@ const spanStyle = el => {
   if (/underline/.test(el.style?.textDecoration || el.style?.textDecorationLine || "")) out.push("text-decoration:underline");
   // words with a gradient
   for (let i = 1; i <= 4; i++) { const g = el.style?.getPropertyValue(`--g${i}`).trim(); if (g && /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\))$/i.test(g)) out.push(`--g${i}:${g}`); }
-  // a line of a short text with its own alignment
-  if (el.style?.display === "block" && /^(right|center|left|justify)$/.test(el.style.textAlign)) out.push("display:block", `text-align:${el.style.textAlign}`);
+  out.push(...textVars(el, "--w-"));
+  // a line of a short text with its own alignment or spacing
+  const line = el.style?.display === "block" ? partStyle(el) : [];
+  if (line.length) out.push("display:block", ...line);
   return out.join(";");
 };
 const BTN_CLASSES = new Set(["button", "dark", "light", "small", "large", "sq", "pill", "hv-lift", "hv-glow", "hv-grow", "hv-dark"]);
@@ -1312,9 +1326,8 @@ function cleanHTML(html) {
       if (ch.nodeType !== 1) { ch.remove(); continue; }
       walk(ch);
       const tag = RENAME[ch.tagName] || ch.tagName;
-      const ta = ch.style?.textAlign || ch.getAttribute?.("align") || "";
       const st = ["SPAN", "U", "S", "STRONG", "EM"].includes(tag) ? spanStyle(ch)
-        : ["P", "H2", "H3", "LI"].includes(tag) && /^(right|center|left|justify)$/.test(ta) ? `text-align:${ta}` : "";
+        : ["P", "H2", "H3", "LI"].includes(tag) ? partStyle(ch).join(";") : "";
       if (!KEEP.has(tag) || (tag === "SPAN" && !st)) { ch.replaceWith(...ch.childNodes); continue; }
       let el = ch;
       if (tag !== ch.tagName) { el = document.createElement(tag); el.append(...ch.childNodes); ch.replaceWith(el); }

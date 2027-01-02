@@ -51,6 +51,11 @@ const clamp = (n, lo, hi) => Math.min(Math.max(n, lo), hi);
 // A short text (title, tagline…): plain text with line breaks, or – once styled in the editor – a little HTML.
 const RICH_OK = new Set(["STRONG", "EM", "B", "I", "U", "S", "SPAN", "BR", "A", "P", "UL", "OL", "LI"]);
 const STYLE_OK = ["color", "background-color", "text-decoration", "text-decoration-line", "text-align", "display", "--g1", "--g2", "--g3", "--g4"];
+// looks of a part of a text, chosen in the editor: --w-… on words (size, font, letters, shadow), --b-… on paragraphs (lines, gap after)
+const TEXT_VARS = (A.TEXT_VARS = {
+  "--w-s": /^[0-4](\.\d)?$/, "--w-f": /^"[^"<>;{}\\]{1,60}"$/, "--w-l": /^-?\d(\.\d{1,3})?$/, "--w-h": /^(none|soft|strong|glow|outline)$/,
+  "--b-l": /^\d(\.\d{1,2})?$/, "--b-s": /^\d(\.\d{1,2})?$/,
+});
 const isRich = s => /<\/?[a-z][^>]*>/i.test(String(s ?? ""));
 function richText(s) {
   const tpl = document.createElement("template");
@@ -63,7 +68,7 @@ function richText(s) {
       if (!RICH_OK.has(c.tagName)) { c.replaceWith(...c.childNodes); continue; }
       for (const at of [...c.attributes]) {
         if (at.name === "style") {
-          const keep = STYLE_OK.filter(k => { const v = c.style.getPropertyValue(k).trim(); return v && (k !== "display" || v === "block") && (!k.startsWith("--g") || /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\))$/i.test(v)); })
+          const keep = [...STYLE_OK, ...Object.keys(TEXT_VARS)].filter(k => { const v = c.style.getPropertyValue(k).trim(); return v && (k !== "display" || v === "block") && (!k.startsWith("--g") || /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\))$/i.test(v)) && (!TEXT_VARS[k] || TEXT_VARS[k].test(v)); })
             .map(k => `${k}:${c.style.getPropertyValue(k).trim()}`).join(";");
           if (keep) c.setAttribute("style", keep); else c.removeAttribute("style");
         } else if (!(at.name === "href" && c.tagName === "A" && /^(https?:|mailto:|tel:|#|[\w-]+\.html)/i.test(at.value))) c.removeAttribute(at.name);
@@ -90,6 +95,7 @@ const asset = (A.asset = p => {
 });
 const absUrl = p => new URL(asset(p), location.href).href;
 const fixPaths = root => {
+  root.querySelectorAll('[style*="--w-f:"]').forEach(x => loadFont(x.style.getPropertyValue("--w-f").trim().replace(/^"|"$/g, ""))); // fonts of single words
   root.querySelectorAll("img[src^='/']").forEach(i => i.setAttribute("src", asset(i.getAttribute("src"))));
   root.querySelectorAll("a[href^='/']:not([href^='//'])").forEach(a => a.setAttribute("href", asset(a.getAttribute("href"))));
   root.querySelectorAll("a[href^='http']").forEach(a => { a.target = "_blank"; a.rel = "noopener"; });

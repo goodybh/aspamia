@@ -525,3 +525,7 @@ body > .ed-sel-bar select { padding: 3px; border: 1px solid #cbd5e1; border-radi
 .ed-modal-body > .ed-row .ed-primary { background: var(--ed); border-color: var(--ed); color: #fff; }
 .ed-tb-form input[type=checkbox] { width: auto; }
 .ed-menu-row .ed-under { flex-basis: 190px; }
+
+/* what the text options apply to */
+.ed-scope { padding: 2px 9px; border-radius: 999px; background: #f1f5f9; color: #475569; font-size: 12px; white-space: nowrap; }
+.ed-scope.on { background: var(--ed); color: #fff; font-weight: 700; }

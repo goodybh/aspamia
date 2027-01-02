@@ -390,3 +390,16 @@ body.editing #site-footer .ed-off { opacity: .45; }
 /* a whole heading / line that is a link */
 .u-link, body.dark .u-link { color: inherit; text-decoration: underline 1px; text-underline-offset: .2em; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); transition: text-decoration-color .15s; }
 .u-link:hover, .u-link:focus-visible { text-decoration-color: currentColor; text-decoration-thickness: 2px; }
+
+/* looks of a part of a text (marked in the editor) */
+[style*="--w-s:"] { font-size: calc(var(--w-s) * 1em); }
+[style*="--w-f:"] { font-family: var(--w-f), var(--font-body); }
+[style*="--w-l:"] { letter-spacing: calc(var(--w-l) * 1em); }
+:is([style*="--w-h:none"], [style*="--w-h: none"]) { text-shadow: none; }
+:is([style*="--w-h:soft"], [style*="--w-h: soft"]) { text-shadow: 0 2px 6px rgba(0,0,0,.45); }
+:is([style*="--w-h:strong"], [style*="--w-h: strong"]) { text-shadow: 0 3px 12px rgba(0,0,0,.85); }
+:is([style*="--w-h:glow"], [style*="--w-h: glow"]) { text-shadow: 0 0 12px rgba(255,255,255,.9); }
+:is([style*="--w-h:outline"], [style*="--w-h: outline"]) { text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000; }
+[style*="--b-l:"] { line-height: var(--b-l) !important; }
+[style*="--b-s:"] { margin-bottom: calc(var(--b-s) * 1em) !important; }
+[style*="--b-s:"] + * { margin-top: 0 !important; }
