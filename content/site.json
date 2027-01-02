@@ -15,7 +15,12 @@
     },
     {
       "label": "אירועי עבר",
-      "href": "past-events.html",
+      "href": "past-events.html"
+    },
+    {
+      "label": "האירועים שלנו",
+      "href": "events.html",
+      "kind": "events",
       "sub": [
         {
           "href": "event.html?e=engolement"
@@ -36,11 +41,6 @@
           "href": "event.html?e=aurora"
         }
       ]
-    },
-    {
-      "label": "האירועים שלנו",
-      "href": "events.html",
-      "kind": "events"
     },
     {
       "label": "מה זה משחק תפקידים חי",
